@@ -1,0 +1,8 @@
+.lake/
+*.olean*
+*.ilean
+*.trace
+*.log
+*.report.json
+*.graph.json
+__pycache__/
