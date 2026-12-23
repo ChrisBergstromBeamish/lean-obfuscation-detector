@@ -1,0 +1,10 @@
+{
+  "schema": 1,
+  "target": "AuditCases.derived",
+  "inspect": [],
+  "allowedHelpers": [
+    "AuditCases.liftSignal",
+    "AuditCases.retainBoost"
+  ],
+  "facades": []
+}
