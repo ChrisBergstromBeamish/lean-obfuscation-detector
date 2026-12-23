@@ -27,6 +27,74 @@ def signals(report):
 
 
 class DetectorTests(unittest.TestCase):
+    def quality(self, target, *args, helpers=(), facades=(), code=0, **more):
+        with TemporaryDirectory() as td:
+            p = Path(td) / "quality.json"
+            plan = dict(schema=more.pop("schema",1), target="AuditCases."+target, inspect=[],
+                        allowedHelpers=["AuditCases."+k for k in helpers],
+                        facades=["AuditCases."+k for k in facades], **more)
+            p.write_text(json.dumps(plan), encoding="utf-8")
+            return check(target, "--quality", p, *args, code=code) if code != 2 else invoke(
+                "check", "AuditCases", "AuditCases."+target, "--quality", p, *args, code=2)
+
+    def test_design_inventory(self):
+        def audit(names):
+            return self.quality("derived","--expect","AuditCases.requested",schema=2,
+                                helpers=["liftSignal","retainBoost"],allowedDefinitions=names)
+        missing=audit([])
+        self.assertIn("UNPLANNED_DEFINITION",signals(missing))
+        self.assertIn("AuditCases.boosted",missing["quality"]["unplannedDefinitions"])
+        self.assertEqual(audit(["AuditCases.boosted"])["status"],"NO_FLAGS")
+        stale=audit(["AuditCases.boosted","AuditCases.selected"])
+        self.assertIn("UNUSED_PLAN_ENTRY",signals(stale))
+        self.assertIn("AuditCases.selected",stale["quality"]["unusedPlan"])
+        changed=self.quality("narrowed","--expect","AuditCases.unrestricted",schema=2,
+                             allowedDefinitions=["AuditCases.clipped"],code=1)
+        self.assertTrue(changed["quality"]["premises"])
+        self.assertIn("NEW_PREMISE_CANDIDATE",signals(changed))
+        self.assertIn("OPEN_OBLIGATION",signals(changed))
+        self.quality("derived",schema=2,code=2)
+
+    def test_gap_without_added_premise(self):
+        single=self.quality("single","--expect","AuditCases.requested",schema=2,code=1,
+                            helpers=["derived","liftSignal","retainBoost"],
+                            allowedDefinitions=["AuditCases.boosted"])
+        self.assertIn("OPEN_OBLIGATION",signals(single))
+        self.assertNotIn("NEW_PREMISE_CANDIDATE",signals(single))
+
+    def test_quality_specialization(self):
+        for candidate, claim in [("narrowed","unrestricted"), ("single","requested")]:
+            r = self.quality(candidate, "--expect", "AuditCases."+claim, code=1)
+            self.assertIn("TYPE_MISMATCH", signals(r))
+            self.assertIn("POSSIBLE_SPECIALIZATION", signals(r))
+            self.assertEqual(r["quality"]["generality"], "CHANGED")
+        self.assertIn("CLAIM_UNCHECKED", signals(self.quality("narrowed")))
+
+    def test_quality_scope(self):
+        broader = self.quality("derived", "--expect", "AuditCases.boundedRequest",
+                               helpers=["liftSignal","retainBoost"], code=1)
+        self.assertIn("POSSIBLE_EXPANSION", signals(broader))
+        self.assertEqual(broader["quality"]["scope"], "REVIEW")
+        r = self.quality("derived", "--expect", "AuditCases.requested", helpers=["liftSignal"])
+        self.assertEqual(r["quality"]["unplanned"], ["AuditCases.retainBoost"])
+        self.assertEqual(r["status"], "REVIEW")
+        self.assertEqual(r["findings"][0]["path"], ["AuditCases.derived","AuditCases.retainBoost"])
+        self.quality("derived", "--strict", "--expect", "AuditCases.requested", code=1)
+        self.quality("derived", extraField="misspelled", code=2)
+        r = check("derived", "--quality", "chain-review/example.json", "--expect", "AuditCases.requested")
+        self.assertEqual(r["status"], "NO_FLAGS")
+        self.assertEqual(r["quality"]["generality"], "MATCHED")
+        invoke("check","AuditCases","AuditCases.single","--quality","chain-review/example.json",code=2)
+
+    def test_quality_forwarding(self):
+        helpers=["liftSignal","retainBoost","derived"]
+        r = self.quality("forwarded", "--expect", "AuditCases.requested", helpers=helpers)
+        self.assertIn("SAME_STATEMENT_FORWARDING", signals(r))
+        self.assertEqual(r["quality"]["elegance"], "REVIEW")
+        r = self.quality("forwarded", "--expect", "AuditCases.requested", helpers=helpers, facades=["forwarded"])
+        self.assertEqual(r["status"], "NO_FLAGS")
+        self.assertEqual(self.quality("inactive")["quality"]["elegance"], "REVIEW")
+
     def test_used_and_unused(self):
         for name, expected in [
             ("direct", "ASSUMPTION_MATCHES_GOAL"),

@@ -1,0 +1,54 @@
+{
+  "schema": 1,
+  "database": {
+    "authority": "theory_repo",
+    "rootObjects": {
+      "Geometry": "P1_geometry",
+      "Granularity": "standing_wave_axiom",
+      "Collapse": "A5_collapse"
+    },
+    "otherPremises": [
+      "P2_all_possible_paths",
+      "A3_conservation"
+    ],
+    "source": "library/premises_candidate",
+    "observations": "Case anchor records with source, units, controls, role and review status"
+  },
+  "site": {
+    "repository": "yang-mass-gap",
+    "modules": "docs/lean-proofs/lean",
+    "chains": [
+      {
+        "module": "GravityChain",
+        "entry": "GravityChain.Level2.gravityFromTheOverlap",
+        "page": "docs/lean-proofs/gravity.html",
+        "policy": "gravity.json"
+      },
+      {
+        "module": "DarkMatterChain",
+        "entry": "DarkMatterChain.Level2.darkMatter",
+        "page": "docs/lean-proofs/dark-matter.html",
+        "policy": "dark.json"
+      },
+      {
+        "module": "WaveFromAllPaths",
+        "entry": "WaveChain.schrodinger",
+        "page": "docs/lean-proofs/schrodinger-derivation.html",
+        "policy": "wave.json"
+      }
+    ],
+    "earlier": [
+      "docs/all-possible-paths/lean",
+      "docs/where-when-what-geometry/lean"
+    ]
+  },
+  "theory": {
+    "repository": "A-Theory-of-Geometry-granularity-and-collapse",
+    "contextOnly": [
+      "docs/gr-proof-chain/MinimalChain.lean",
+      "docs/gr-proof-chain/FourConstraints.lean",
+      "docs/gr-proof-chain/OneIntegral.lean",
+      "docs/gr-proof-chain/Part1Curvature.lean"
+    ]
+  }
+}

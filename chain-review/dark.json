@@ -1,0 +1,18 @@
+{
+  "schema": 1,
+  "target": "DarkMatterChain.Level2.darkMatter",
+  "inspect": [
+    "GravityChain",
+    "D06_LC1_1_OverlapScaling",
+    "D06_LC1_2_OverlapSameOnBothSides",
+    "D06_LC2_3_FarOffset",
+    "D06_LC3_1_ZeroAtSharedCentre"
+  ],
+  "allowedHelpers": [
+    "DarkMatterChain.Level1.darkMatter",
+    "DarkMatterChain.Level2.target1",
+    "DarkMatterChain.Level2.target2",
+    "DarkMatterChain.Level2.target3"
+  ],
+  "facades": []
+}

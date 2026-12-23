@@ -1,6 +1,7 @@
 import Audit
 import Extractor
 import Contract
+import Quality
 
 open Lean Contract
 
@@ -8,7 +9,7 @@ namespace Driver
 
 def usage := "lean-audit 0.1.0
   lean-audit check MODULE THEOREM [--expect CLAIM] [--contract FILE] [--scope PREFIX]
-                   [--focus NAME] [--strict] [--limit N] [--json]
+                   [--quality FILE] [--focus NAME] [--strict] [--limit N] [--json]
   lean-audit freeze MODULE SOURCE NEW_FILE [--as THEOREM] [--scope PREFIX]
                     [--question TEXT]
   lean-audit export MODULE [--scope PREFIX]
@@ -21,6 +22,7 @@ structure Options where
   scopes : List String := []
   focus : List String := []
   contract : Option String := none
+  quality : Option String := none
   expected : Option String := none
   strict : Bool := false
   json : Bool := false
@@ -45,6 +47,9 @@ def options (cmd : String) (args : List String) (cfg : Options := {}) : Except S
     let some k := n.toNat? | throw "--limit requires a nonnegative integer"
     if cmd != "check" then throw "--limit is a check flag"
     options cmd rest { cfg with limit := k }
+  | "--quality" :: p :: rest =>
+    if cmd != "check" || cfg.quality.isSome then throw "use one --quality with check"
+    options cmd rest { cfg with quality := some p }
   | "--contract" :: p :: rest =>
     if cmd != "check" || cfg.contract.isSome then throw "use one --contract with check"
     options cmd rest { cfg with contract := some p }
@@ -121,6 +126,9 @@ def human (report : Json) (limit : Nat) : IO Unit := do
   if str report "expected" != "" then
     IO.println s!"Kernel type match for {str report "expected"}  {(report.getObjValD "typeMatches").compress}"
   IO.println (short (str report "statement"))
+  let q := report.getObjValD "quality"
+  if str q "generality" != "" then
+    IO.println s!"Claim {str q "generality"}  |  helper scope {str q "scope"}  |  elegance {str q "elegance"}"
   IO.println s!"{num "errors"} errors, {num "warnings"} warnings, {num "active"} active, {num "inactive"} outside this proof, {num "external"} outside scope"
   let axioms := strings report "axioms"
   if !axioms.isEmpty then IO.println ("Axioms  " ++ short (String.intercalate ", " axioms.toList))
@@ -138,6 +146,10 @@ def human (report : Json) (limit : Nat) : IO Unit := do
 
 def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
   let spec? ← cfg.contract.mapM readSpec
+  let plan? ← cfg.quality.mapM fun file => do
+    let j ← checked (Json.parse (← IO.FS.readFile file))
+    checked (Quality.parse j target)
+  let cfg := {cfg with scopes := (plan?.map (·.inspect.toList)).getD [] ++ cfg.scopes}
   let graph ← loadGraph mod cfg target
   let idx := index graph
   let some root := idx[target]? | throw <| IO.userError s!"unknown target {target} in scope"
@@ -149,6 +161,11 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
     | some spec => checked (Contract.check idx raw spec)
     | none => pure #[]
   let mut findings := policy ++ rows raw "findings"
+  let mut quality := Json.null
+  if let some p := plan? then
+    let (issues, result) ← checked (Quality.review p idx raw graph cfg.expected spec?.isSome policy.isEmpty)
+    findings := findings ++ issues
+    quality := result
   if let some expected := cfg.expected then
     let same ← checked (graph.getObjValAs? Bool "typeMatches")
     if !same then
@@ -177,6 +194,7 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
     ("contract", toJson verdict), ("question", toJson ((spec?.map (·.question)).getD "")),
     ("strict", toJson cfg.strict), ("status", toJson status), ("summary", summary),
     ("findings", Json.arr enriched)]
+  let report := if plan?.isSome then Json.mergeObj report (Json.mkObj [("quality",quality)]) else report
   if cfg.json then IO.println report.compress else human report cfg.limit
   return if blocked then 1 else 0
 
