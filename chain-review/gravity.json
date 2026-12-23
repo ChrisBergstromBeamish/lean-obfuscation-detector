@@ -1,0 +1,21 @@
+{
+  "schema": 1,
+  "target": "GravityChain.Level2.gravityFromTheOverlap",
+  "inspect": [
+    "D06_LC1_1_OverlapScaling",
+    "D06_LC1_2_OverlapSameOnBothSides",
+    "D06_LC2_3_FarOffset",
+    "D06_LC3_1_ZeroAtSharedCentre"
+  ],
+  "allowedHelpers": [
+    "GravityChain.Level1.gravity",
+    "GravityChain.Level2.target1",
+    "GravityChain.Level2.target2",
+    "GravityChain.Level2.target3",
+    "D06.LC1_1.overlapScaling",
+    "D06.LC1_2.overlapSameOnBothSides",
+    "D06.LC2_3.farOffset",
+    "D06.LC3_1.zeroAtSharedCentre"
+  ],
+  "facades": []
+}
