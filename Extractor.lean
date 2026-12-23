@@ -89,6 +89,11 @@ private def describe (mod : Name) (ci : ConstantInfo) : MetaM Json := do
   -- Only definitions receive a value preview. Keep the full proposition
   -- for a closed specification declared as "def expected : Prop := ...".
   let expected := kind == "def" && ci.type.isProp
+  let expectedBinders ← if expected then do
+    let some v := value? | pure #[]
+    let (bs, _, _) ← describeType v 0 none
+    pure bs
+  else pure #[]
   let display ← match kind, value? with
     | "def", some v => if expected then render v else
       withOptions (fun o => pp.maxSteps.set o 600) (render v)
@@ -100,6 +105,7 @@ private def describe (mod : Name) (ci : ConstantInfo) : MetaM Json := do
     ("kind", toJson kind),
     ("line", toJson line),
     ("isGenerated", toJson (← generated env ci)),
+    ("isEquation", toJson (← isEqnThm n)),
     ("isInstance", toJson inst),
     ("isClass", toJson (isClass env n)),
     ("type", toJson (← render ci.type)),
@@ -111,6 +117,7 @@ private def describe (mod : Name) (ci : ConstantInfo) : MetaM Json := do
     ("identityBinder", toJson identityBinder),
     ("axioms", toJson (sortedNames (← collectAxioms n))),
     ("binders", Json.arr binders),
+    ("expectedBinders", Json.arr expectedBinders),
     ("conclusion", toJson conclusion),
     ("conclusionDeps", toJson conclusionDeps),
     ("fields", toJson (fields.map (·.toString))),

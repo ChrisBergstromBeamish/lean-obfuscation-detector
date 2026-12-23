@@ -43,12 +43,20 @@ def boosted (s : Nat) : Nat := (s + 1) + s
 -- A reviewer can write this specification before any proof is submitted.
 def requested : Prop := ∀ s : Nat, s ≤ boosted s
 
+def boundedRequest : Prop := ∀ s : Nat, s ≤ 1 → s ≤ boosted s
+
 theorem liftSignal (s : Nat) : s ≤ s + 1 := Nat.le_succ s
 
 theorem retainBoost (s : Nat) : s + 1 ≤ boosted s := Nat.le_add_right _ _
 
 theorem derived (s : Nat) : s ≤ boosted s :=
   Nat.le_trans (liftSignal s) (retainBoost s)
+
+-- Useful as a deliberate public facade, redundant if no separate interface is needed.
+theorem forwarded (s : Nat) : s ≤ boosted s := derived s
+
+-- A valid instance alone cannot discharge the universal contract.
+theorem single : 0 ≤ boosted 0 := derived 0
 
 -- The redundant premise matches the conclusion but the proof ignores it.
 theorem inactive (s : Nat) (_offered : s ≤ boosted s) : s ≤ boosted s :=
