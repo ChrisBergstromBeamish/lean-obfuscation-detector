@@ -5,6 +5,10 @@ compares a compiled theorem with an independently written claim. It traces
 the assumptions, definitions and lemmas the theorem actually references.
 It runs locally without an AI model or a service.
 
+## Review the writing
+
+[Grade a whole article](prose-review/README.md) against an independent reading and the claims behind it. [Publish a numerical specification, derivation and summary](prose-review/WORKFLOWS.md) from one pinned record. These Python tools run separately from the Lean audit.
+
 ## Try it
 
 Install Lean with elan. The repository pins the toolchain. From this directory run
