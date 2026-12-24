@@ -30,8 +30,18 @@ main .routes,.audit summary,.calc label{font:600 15px/1.55 var(--sans)}
 main .routes{display:flex;flex-wrap:wrap;gap:6px 18px;margin:14px 0}
 main :is(h2,h3,p,details,section,article){scroll-margin-top:18px}
 main :target{outline:2px solid #99c4ba;outline-offset:4px}
-main .audit{margin:20px 0;border-block:1px solid #cbd7d5;padding:10px 0}
-.audit summary{color:#125e55;cursor:pointer}
+.toplinks{display:flex;flex-wrap:wrap;align-items:baseline;gap:6px 18px;font:600 14px/1.55 var(--sans);margin:14px 0 22px}
+.toplinks>details,.toplinks>.review-trigger{margin-inline-start:auto}
+main .review-trigger{display:block;background:none;border:0;padding:0;color:var(--teal);cursor:pointer;text-align:right;font:inherit;font-weight:700;text-decoration:underline;text-underline-offset:.19em}
+@media(max-width:540px){
+ .toplinks{display:grid;grid-template-columns:minmax(0,1fr) auto;gap:10px 12px;justify-items:start;font-size:13px}
+ .toplinks>a{grid-column:1}
+ .toplinks>details,.toplinks>.review-trigger{grid-column:2;grid-row:1;justify-self:end;max-width:11em}
+}
+.toplinks>details[open]{grid-column:1/-1;grid-row:auto;flex-basis:100%;max-width:none}
+dialog.audit{max-width:min(50rem,94vw);max-height:88vh;overflow:auto;padding:clamp(12px,3vw,28px);border:1px solid var(--rule);color:var(--ink)}
+dialog.audit::backdrop{background:#10242099}
+dialog.audit button{display:block;margin-inline-start:auto;cursor:pointer;background:white;border:1px solid var(--rule);color:var(--teal);padding:6px 12px}
 .audit[open] summary{margin-bottom:16px}
 main .audit p,main .audit li{font:16px/1.55 var(--sans)}
 main table.obj{width:100%;border-collapse:collapse}
@@ -52,7 +62,7 @@ main figure{margin:18px 0}
 main figure svg{width:100%;height:auto;display:block}
 main figcaption{font:15px/1.5 var(--sans);color:#405457;margin:8px 0}
 @media(max-width:540px){main table.obj th,main table.obj td{font-size:14px}main .audit table.obj{display:block}main .audit table.obj thead{display:none}main .audit table.obj :is(tbody,tr){display:block}main .audit table.obj :is(th,td){display:inline-block;width:auto!important;border:0;padding:4px 4px 0 0}main .audit table.obj td:last-child{display:block;border-bottom:1px solid #ccc;padding-bottom:8px}}
-@media print{main .audit,.calc form,main .routes{display:none}main .dm{break-inside:avoid}}
+@media print{main .audit,.calc form,main .routes,main .toplinks{display:none}main .dm{break-inside:avoid}}
 </style>
 """
 
@@ -61,7 +71,7 @@ SECTIONS = {
     "specification": ["Validation", "Premises", "Object", "Inputs", "Equations",
                       "Conditions", "Results", "Example", "Limits"],
     "derivation": ["Premises", "Argument", "Limits", "Lean proof chain"],
-    "summary": ["Premises", "Limits", "Use", "Example"]
+    "summary": ["Premises", "Limits", "Use", "Example", "Download and test", "Related proofs"]
 }
 
 
@@ -85,20 +95,32 @@ def start(folder, slug, title, section=""):
     pages = {k: slug + ("" if k == "summary" else "-" + k) + ".html" for k in LABELS}
     outputs = {}
     for role, name in pages.items():
-        text = '<!-- begin prose report --><!-- end prose report -->\n<article id="story">\n'
+        overview = "" if role == "summary" else pages["summary"]
+        derivation = "" if role == "derivation" else pages["derivation"]
+        text = ('<nav class="toplinks" aria-label="Reading options">\n'
+                f'<a href="{derivation}#lean-proof-chain">Lean proof chain</a>\n'
+                f'<a href="{overview}#download">Download and test</a>\n'
+                f'<a href="{overview}#reading">Related proofs</a>\n'
+                '<!-- begin prose report --><!-- end prose report -->\n</nav>\n'
+                '<article id="story">\n')
         text += '<p id="promise" data-claim="RESULT">TODO · Ask one question and give the answer.</p>\n'
         if role == "summary":
             text += '<p id="explain" data-claim="RESULT">TODO · Show why the answer follows.</p>\n'
         for i, label in enumerate(SECTIONS[role], 1):
             if role == "summary" and i == 1 or label == "Lean proof chain":
                 text += '<p id="return" data-claim="RESULT">TODO · Answer again with the limit.</p>\n</article>\n'
-            key = label.lower().replace(" ", "-")
+            key = {"Download and test": "download", "Related proofs": "reading"}.get(
+                label, label.lower().replace(" ", "-"))
             heading = (str(i) + ". " if role == "specification" else "") + label
             text += f'<h2 id="{key}">{heading}</h2>\n'
             if label == "Validation":
                 f = pages["derivation"]
                 text += (f'<nav aria-label="Validation"><a href="{f}">Derivation</a><br>\n'
                          f'<a href="{f}#lean-proof-chain">Lean proof chain</a></nav>\n')
+            elif key == "download":
+                text += '<p>TODO · Link the pinned download, test commands and expected result.</p>\n'
+            elif key == "reading":
+                text += '<p>TODO · Link the articles, specifications and Lean proofs used here.</p>\n'
             else:
                 text += f'<p id="{key}-text" data-claim="RESULT">TODO</p>\n'
         if role == "specification":

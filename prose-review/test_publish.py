@@ -128,6 +128,27 @@ class Publication(unittest.TestCase):
         self.assertIn("1. Validation", self.spec.read_text(encoding="utf8"))
         self.assertIn(publish.START + publish.END, self.summary.read_text(encoding="utf8"))
 
+    def test_reader_toolbar_is_ordered_and_links_to_real_sections(self):
+        self.fixture()
+        self.command("report")
+        for path in (self.summary, self.spec, self.derivation):
+            text = path.read_text(encoding="utf8")
+            bar = text.split('<nav class="toplinks"', 1)[1].split("</nav>", 1)[0]
+            links = re.findall(r'<a href="([^"]+)">([^<]+)</a>', bar.split(publish.START)[0])
+            home = "" if path == self.summary else self.summary.name
+            proof = "" if path == self.derivation else self.derivation.name
+            self.assertEqual(links, [(proof + "#lean-proof-chain", "Lean proof chain"),
+                                     (home + "#download", "Download and test"),
+                                     (home + "#reading", "Related proofs")])
+            self.assertIn("margin-inline-start:auto", text)
+            self.assertIn("text-align:right", text)
+            self.assertEqual(text.count("AI Slop grade · 100/100"), 1)
+            self.assertIn('<details id="prose-review"', bar)
+            self.assertIn('<summary id="open-review" class="review-trigger"', bar)
+            self.assertIn("dialog.showModal()", bar)
+        self.edit(self.summary, 'id="download"', 'id="removed"')
+        self.command("inspect", "Missing anchor")
+
     def test_no_overwrite_or_partial_scaffold(self):
         self.plan_path.write_text("handwritten", encoding="utf8")
         with self.assertRaisesRegex(ValueError, "already exists"):
