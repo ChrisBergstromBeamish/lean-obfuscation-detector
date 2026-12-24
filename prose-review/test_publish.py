@@ -8,6 +8,7 @@ import subprocess
 import sys
 from tempfile import TemporaryDirectory
 import unittest
+import zipfile
 from unittest.mock import patch
 
 import publish
@@ -54,11 +55,12 @@ class Publication(unittest.TestCase):
         return mock
 
     def start(self):
-        scaffold.start(self.folder, "loan", "Books & loans", "Library", self.template,
-                       self.nav, self.nav.name)
+        scaffold.start(self.folder, "loan", "Books & loans", "Library")
 
     def command(self, action, error=None):
         args = ["publish.py", action, str(self.plan_path), "--proof-root", str(self.folder)]
+        if action == "pack":
+            args += ["--output", str(self.folder / "articles.zip")]
         out, err = StringIO(), StringIO()
         with patch.object(sys, "argv", args), redirect_stdout(out), redirect_stderr(err):
             code = publish.main()
@@ -116,7 +118,10 @@ class Publication(unittest.TestCase):
             text = (self.folder / file).read_text(encoding="utf8")
             self.assertEqual(publish.Page(text).role, role)
             self.assertIn("Books &amp; loans", text)
-            self.assertIn('<a href="index.html">Index</a>', text)
+            self.assertNotIn('index.html', text)
+            self.assertNotIn('Old article', text)
+            self.assertNotIn('<footer>', text)
+            self.assertNotIn('content="Example"', text)
             self.assertNotIn('aria-current="page"', text)
             self.assertNotIn("Old content", text)
             self.assertIn("TODO", text)
@@ -191,12 +196,51 @@ class Publication(unittest.TestCase):
         self.edit(self.derivation, "</main>", '<a href="loan.html#orphan">Read</a></main>')
         self.command("inspect", "Missing anchor")
 
-    def test_nav_requires_body(self):
-        self.nav.write_text("<main>Index</main>", encoding="utf8")
-        with self.assertRaises(ValueError):
-            self.start()
-        self.assertFalse(self.summary.exists())
-        self.assertFalse(self.plan_path.exists())
+    def test_start_in_empty_directory(self):
+        new = self.folder / "fresh"
+        scaffold.start(new, "rain", "Rain")
+        self.assertEqual({p.name for p in new.iterdir()},
+                         {"rain.html", "rain-specification.html", "rain-derivation.html", "rain-plan.json"})
+
+    def test_legacy_material_fails_even_when_the_old_page_exists(self):
+        self.fixture()
+        original = self.summary.read_bytes()
+        for tag, insert, error in [
+                ("<body>", "<nav>Legacy menu</nav>", "outside main"),
+                ("</main>", "<footer>All articles</footer>", "outside main"),
+                ("<h1>", '<a href="index.html">Previously required</a>', "Missing target"),
+                ("<h1>", '<a href="https://example.org/archive">History</a>', "Unlisted external"),
+                ("<head>", '<link rel="stylesheet" href="site.css">', "self-contained")]:
+            with self.subTest(insert=insert):
+                self.edit(self.summary, tag, tag + insert)
+                self.command("inspect", error)
+                self.summary.write_bytes(original)
+
+    def test_pack_has_no_unrequested_files_or_local_data_links(self):
+        self.fixture()
+        self.command("report")
+        (self.folder / "loan-older.html").write_text("Archive", encoding="utf8")
+        self.command("pack")
+        dest = self.folder / "articles.zip"
+        with zipfile.ZipFile(dest) as bundle:
+            self.assertIsNone(bundle.testzip())
+            self.assertEqual(bundle.namelist(), ["loan.html", "loan-specification.html", "loan-derivation.html"])
+            for name in bundle.namelist():
+                text = bundle.read(name).decode("utf8")
+                self.assertNotIn(".json", text)
+                self.assertNotIn("index.html", text)
+                self.assertIn("100/100", text)
+                self.assertIn("Independent reading", text)
+                self.assertEqual(publish.replace_report(text), publish.replace_report(
+                    (self.folder / name).read_text(encoding="utf8")))
+        self.command("pack", "already exists")
+
+    def test_pack_stops_on_stale_review(self):
+        self.fixture()
+        self.command("report")
+        self.edit(self.spec, "100/100", "80/100")
+        self.command("pack", "Generate the current review")
+        self.assertFalse((self.folder / "articles.zip").exists())
 
     def test_guide_verifies_each_article_and_its_current_grade(self):
         self.fixture()

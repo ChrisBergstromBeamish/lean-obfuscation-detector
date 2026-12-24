@@ -1,6 +1,8 @@
 """Bind three reader pages to a pinned claim list and an independent review for each page."""
 import argparse
 import hashlib
+import io
+import zipfile
 import html
 from html.parser import HTMLParser
 import json
@@ -52,7 +54,7 @@ class Anchors(HTMLParser):
 
 
 class Page(HTMLParser):
-    """Audit authored content within main. The common header and sidebar have separate owners."""
+    """Audit each independent article and catch inherited site material."""
     def __init__(self, text):
         super().__init__()
         self.inside = self.story = self.main_count = 0
@@ -61,13 +63,17 @@ class Page(HTMLParser):
         self.links, self.headings, self.validation = [], [], []
         self.in_link = self.in_heading = False
         self.title = self.role = ""
-        self.in_title = False
+        self.in_title = self.in_body = False
         self.feed(text)
         self.close()
         require(self.main_count == 1 and not self.inside, "Expected one complete main element")
 
     def handle_starttag(self, tag, attrs):
         a = dict(attrs)
+        if tag == "body":
+            self.in_body = True
+        if tag == "base" or (tag == "link" and "href" in a) or "src" in a or "srcset" in a:
+            raise ValueError("Use self-contained article assets and relative sibling links")
         if tag == "title":
             self.in_title = True
         if tag == "main":
@@ -75,6 +81,7 @@ class Page(HTMLParser):
             self.inside = True
             self.role = a.get("data-page", "")
         if not self.inside:
+            require(not self.in_body or tag == "body", "Remove inherited material outside main")
             return
         key = a.get("id", "")
         if key:
@@ -106,6 +113,8 @@ class Page(HTMLParser):
             self.review_slot = self.inside and not self.story
 
     def handle_data(self, data):
+        if self.in_body and not self.inside:
+            require(not data.strip(), "Remove inherited material outside main")
         if self.in_link:
             self.validation[-1][1] += data
         if self.in_heading:
@@ -114,7 +123,9 @@ class Page(HTMLParser):
             self.title += data
 
     def handle_endtag(self, tag):
-        if tag == "title":
+        if tag == "body":
+            self.in_body = False
+        elif tag == "title":
             self.in_title = False
         elif tag == "main":
             self.inside = False
@@ -128,7 +139,7 @@ class Page(HTMLParser):
 
 def paths_for(plan, folder):
     require(set(plan["pages"]) == set(ROLES), "Register all three page roles")
-    require(len(set(plan["pages"].values())) == 3, "Page paths must be distinct")
+    require(len({f.casefold() for f in plan["pages"].values()}) == 3, "Page paths must be distinct")
     for f in plan["pages"].values():
         require(re.fullmatch(r"[a-zA-Z0-9_.-]+\.html", f), "Use sibling HTML files")
     return {role: folder / plan["pages"][role] for role in ROLES}
@@ -205,6 +216,10 @@ def verify(plan, folder, root):
             target = urlsplit(link)
             require(link and (not target.scheme or target.scheme == "https"), "Invalid link " + link)
             if target.netloc:
+                require(target.scheme == "https", "Use explicit HTTPS references")
+                require(link.startswith("https://github.com/" + plan["repository"] + "/blob/")
+                        or link in plan["reader_links"] or link in plan.get("references", []),
+                        "Unlisted external reference " + link)
                 if link.startswith("https://github.com/" + plan["repository"] + "/blob/"):
                     require(link.startswith(base), "Unpinned proof link " + link)
                     item = unquote(link[len(base):].split("#")[0])
@@ -217,7 +232,9 @@ def verify(plan, folder, root):
                                             plan["revision"] + ":" + item],
                                            capture_output=True).returncode == 0, "Bad proof target " + item)
                 continue
-            p = paths[role] if not target.path else folder / unquote(target.path)
+            require(not target.scheme and (not target.path or target.path in plan["pages"].values()),
+                    "Missing target in requested articles " + link)
+            p = paths[role] if not target.path else folder / target.path
             require(p.is_file(), "Missing target " + link)
             if target.fragment:
                 if p not in anchors:
@@ -241,10 +258,14 @@ def effort_summary(recovered, steps, extra):
             f"The ratio of steps recovered to estimated total effort is {recovered}/{steps + extra}.")
 
 
-def render(g, review, blind, plan, role, stem):
+def render(g, review, blind, plan, role, stem, *, portable=False):
     reading = plan["readings"][role]
     label = dict(summary="summary", specification="numerical specification", derivation="derivation")[role]
     esc = lambda x: html.escape(str(x))
+    records = "" if portable else (
+        f' · <a href="{esc(stem)}-blind.json">Original reading</a>'
+        f' · <a href="{esc(stem)}-review.json">Review data</a>'
+        f' · <a href="{plan["slug"]}-plan.json">Claims and sources</a>')
     nums = review["effort"]
     steps, recovered = len(reading["essential"]), len(nums["recovered"])
     rows = []
@@ -276,7 +297,7 @@ def render(g, review, blind, plan, role, stem):
 <p><strong>Can a reader use it?</strong> {esc(blind["transfer_question"])} {esc(blind["transfer_answer"])}</p>
 <p><strong>Shortest explanation</strong> · {esc(review["shortest_explanation"])}</p>
 {gaps}
-<p class="review">Review by {esc(review["reviewer"])} · Blind reading by {esc(blind["reader"])} · <a href="{esc(stem)}-blind.json">Original reading</a> · <a href="{esc(stem)}-review.json">Review data</a> · <a href="{plan["slug"]}-plan.json">Claims and sources</a></p>
+<p class="review">Review by {esc(review["reviewer"])} · Blind reading by {esc(blind["reader"])}{records}</p>
 </details>
 <script>
 (function(){{
@@ -333,7 +354,7 @@ def check_guide(guide, paths, scores):
                 "Missing or stale grade on section guide for " + role)
 
 
-def reviewed_page(role, page, version, plan, plan_path):
+def reviewed_page(role, page, version, plan, plan_path, articles=None):
     stem = page.stem
     blind = page.with_name(stem + "-blind.json")
     review = page.with_name(stem + "-review.json")
@@ -353,8 +374,27 @@ def reviewed_page(role, page, version, plan, plan_path):
             (" ".join(why) or f"Score {total}/100 falls below 90. See the detailed grade."))
     require(grade["role"] == role, "Grader selected a different page")
     text = page.read_text(encoding="utf-8-sig")
-    output = replace_report(text, render(grade, data, load(blind), plan, role, stem))
+    reading = load(blind)
+    output = replace_report(text, render(grade, data, reading, plan, role, stem))
+    if articles is not None:
+        report = render(grade, data, reading, plan, role, stem, portable=True)
+        articles[page.name] = replace_report(text, report)
     return total, output if text != output else None
+
+
+def write_archive(dest, articles):
+    """Write only the checked articles, never a directory listing or a generated index."""
+    require(dest.suffix.lower() == ".zip", "Choose a new .zip file")
+    require(not dest.exists(), "Archive destination already exists")
+    buffer = io.BytesIO()
+    with zipfile.ZipFile(buffer, "w", compression=zipfile.ZIP_DEFLATED) as archive:
+        for name, text in articles.items():
+            archive.writestr(name, text)
+    with zipfile.ZipFile(buffer) as archive:
+        require(archive.testzip() is None and archive.namelist() == list(articles),
+                "Unexpected archive contents")
+    with dest.open("xb") as output:
+        output.write(buffer.getvalue())
 
 
 def run(args):
@@ -370,9 +410,10 @@ def run(args):
         return
     # Validate the entire set before updating any displayed score.
     scores, pending, failures = {}, {}, []
+    articles = {} if args.action == "pack" else None
     for role, page in paths.items():
         try:
-            score, result = reviewed_page(role, page, hashes[role], plan, path)
+            score, result = reviewed_page(role, page, hashes[role], plan, path, articles)
             scores[role] = score
             if result is not None:
                 require(args.action == "report", "Generate the current review with the report command")
@@ -380,6 +421,10 @@ def run(args):
         except (ValueError, OSError, KeyError, TypeError, IndexError) as ex:
             failures.append(f"{role} · {ex}")
     require(not failures, "\n".join(failures))
+    if args.action == "pack":
+        require(set(articles) == set(plan["pages"].values()), "Missing article")
+        write_archive(args.output, articles)
+        print("Packaged " + ", ".join(articles))
     if args.guide:
         check_guide(args.guide, paths, scores)
         print("Guide links and grades checked.")
@@ -397,10 +442,13 @@ def main():
     parser = argparse.ArgumentParser(description=__doc__,
                                      epilog="To create a page set, run publish.py start --help.")
     parser.add_argument("--guide", type=Path, help="Also verify section links and grade with check")
-    parser.add_argument("action", choices=("inspect", "report", "check"))
+    parser.add_argument("--output", type=Path, help="New ZIP containing only the articles listed in the plan")
+    parser.add_argument("action", choices=("inspect", "report", "check", "pack"))
     parser.add_argument("plan", type=Path, help="Reviewed <slug>-plan.json in the page directory")
     parser.add_argument("--proof-root", required=True, type=Path, help="Local clone containing the pinned commit")
     args = parser.parse_args()
+    if (args.action == "pack") != (args.output is not None):
+        parser.error("Supply --output FILE.zip only with pack")
     if args.guide and args.action != "check":
         parser.error("Use --guide with check")
     try:

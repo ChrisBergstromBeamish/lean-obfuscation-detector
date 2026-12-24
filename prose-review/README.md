@@ -18,6 +18,10 @@ Without a review the first two commands intentionally exit **2**. Inspect
 a long paragraph, a claim of obviousness or a closing paragraph with different
 vocabulary signals where to look. None proves a defect or earns points.
 
+## Choose the scope
+
+For a section rebuild, start with the requested articles and their current specifications. Older pages can suggest ideas. Check each proposed obligation against today's question and evidence. Leave old menus, overviews and unrelated articles alone. The [article workflow](WORKFLOWS.md) starts in an empty directory and can package only the reviewed HTML pages.
+
 ## Run an independent review
 
 Every article needs a beginning that answers a question, a body that explains it and a closing that says exactly what follows. Treat numerical specifications and derivations as articles. Run the [publication loop](WORKFLOWS.md) for every role separately. A summary score belongs only to that summary.
