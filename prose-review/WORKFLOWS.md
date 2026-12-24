@@ -1,29 +1,46 @@
-# Publishing a result in three pages
+# Review every page as an argument
 
-Run this loop after the proof loop. A proof can pass while publication is still blocked. Start from the question a reader asked. Finish when someone who missed the discussion can explain the answer, reproduce a calculation and find the exact claim.
+A reader should be able to open any page, say what it promises, follow the reasoning and explain the answer in a new case. Give every page its own question, blind reading, grade and report. Apply this to new articles and revisions, including technical pages.
+
+| Page | Tell the reader what to expect | Show it | Say what follows |
+| --- | --- | --- | --- |
+| Summary | Ask the reader’s question and give the answer. | Explain the key idea with an example. | Return to the question and name the limit. |
+| Numerical specification | Name the quantity, units and a checkable result. | Work from physical inputs through the formula. Change one input and test a boundary case. | State the number, how it changes and what it means. |
+| Derivation | State the implication and its conditions. | Explain each step from the pinned claim. Show where each assumption enters. | State what follows and which converse remains open. |
+| Other articles | Name the task and expected answer. | Give the shortest explanation that lets the reader do it. | Answer the original question and identify any open input. |
+
+Open with the answer in ordinary language. Put symbols and tables where they save effort. End the argument with a sentence. References and optional appendices may follow. If readers must consult a sibling page to recover an essential step, supply it here. For a single article use the [same rubric](README.md) with a standalone plan.
+
+## Decide what belongs before drafting
+
+For every new page and every section rebuild, list the requested articles first. Use the current brief, specifications, scoped rules and the approved claim to decide what belongs. Treat the previous website as a notebook of ideas. A previous question, restriction, example or article earns a place only if it helps the current reader and has current support.
+
+Ask of each proposed obligation, “Would we need this if the old website disappeared?” Check the answer against the current proof or specification. For example, a condition used to derive a wave law for a whole system need not apply to every small region where we evaluate a supplied energy density. Keep the conditions that the regional calculation actually uses.
+
+Start with a blank article. Leave old overviews, site menus, numbering, sidebars, footers, next links and archives out of the drafts. Create or change a guide or sitemap only on an explicit request. Leave unrelated files untouched. In a rebuild compare the proposed file changes with the requested list before uploading. The review records belong in the source repository. Reader downloads contain the articles alone.
 
 ## Start a page set
 
-With Python 3.10 or newer and Git installed, run from this directory. Substitute the site's math folder for MATH. Use an existing numerical specification for typography and a page in the intended section for navigation. Choose a fresh slug.
+Use this command when the request includes the three reading paths. It works in an empty folder with Python 3.10 or newer and Git. For a single article use the standalone review above and deliver only that article.
 
 ```sh
-python publish.py start new-result "A reader's question" --section "Section name" --template MATH/11.2_granularity.html --nav MATH/dark-matter.html
+python publish.py start new-result "A reader's question" --section "Section name" --out SITE
 ```
 
-This creates three linked HTML drafts and a plan in MATH. Existing destinations stop the command. Both source pages remain unchanged. Replace the TODOs and the sample RESULT claim, remove any inherited links that no longer fit, and check the section menu. The generator expects the site's sibling HTML structure. For a new site use equivalent markup with the same roles and anchors.
+This creates three linked HTML drafts and a plan in SITE. The optional section name is a label. No older page, template or index is input. Replace the TODOs and example claim. Existing destinations stop the command.
 
-Each entry in `claims` needs a matching `evidence` entry. Set `file` relative to the proof repository, `match` to a unique exact quotation and `kind` to definition, premise, theorem, consequence or limit. Each theorem match names its Lean declaration. Set `reader_links` to the full revision-pinned premise, claim, proof and scope links. Put all four on the summary. Keep the plan and the raw reading with the review for reproducibility.
+Each entry in `claims` needs a matching `evidence` entry. Set `file` relative to the proof repository, `match` to a unique exact quotation and `kind` to definition, premise, theorem, consequence or limit. Each theorem match names its Lean declaration. Set `reader_links` to the full revision-pinned premise, claim, proof and scope links. Put all four on every page. Keep the plan and the raw reading with the review for reproducibility.
 
 ## One record for the three writers
 
 1. Give the result a stable ID and pin the proof commit. Check the original question, primary sources, exact claims, proof build, definitions, dependencies, unresolved inputs and independent review. Reuse a catalog ID only if its meaning agrees. A proof about energy in a region and a proof about a detector's frequency band answer different questions.
 2. Freeze a plain sentence for each claim in `<slug>-plan.json` before drafting. Classify evidence as definition, premise, theorem, consequence or limit. Point to one exact, unique passage per entry. List the indispensable reasoning steps independently of the article. Use the same labels across all three pages. In the public plan, cite only publishable sources. Keep raw conversations and internal paths private.
-3. Assign three sibling HTML files in the plan. On each, mark `<main data-page="specification">`, `derivation` or `summary`. Mark the relevant blocks with space-separated `data-claim` IDs. Name the required claims for each role. Keep navigation outside main. Link all three pages to each other. Use relative links for the site and pin every GitHub proof URL to the same revision.
+3. Assign three sibling HTML files in the plan. On each, mark `<main data-page="specification">`, `derivation` or `summary`. Mark the relevant blocks with space-separated `data-claim` IDs. Name the required claims for each role. Keep navigation inside main, outside the story. Link only the requested siblings locally. Pin proof URLs to the same revision. For other primary sources, list the specific HTTPS addresses in the optional `references` array. A source link does not authorize another article.
 4. Work on the specification and derivation in parallel. Reconcile the equations, symbols, units, example and limits, then write the story. An assumption that changes during writing goes back to the source owner. Correct the smallest affected passage and repeat the affected checks.
 
 ## A · Numerical specification
 
-**Can someone reproduce the answer without guessing a convention?** Adapt the Granularity numerical template. Keep its original file intact.
+**Can someone reproduce the answer without guessing a convention?** Use the current numerical specification below. Start with the quantity the reader wants to calculate.
 
 - Lead with the result and formula. Use a title containing Specification. Start the numbered sections with 1. Validation (#validation), linking just Derivation and Lean proof chain on separate lines. Point to the sibling derivation and its #lean-proof-chain index of pinned declarations. Follow with 2. Premises (#premises).
 - Define the object, inputs (#inputs), units and signs. Distinguish supplied values, fitted parameters, fixed constants and outputs. Give the observer, domain, directions, measure and restrictions that justify any reduction.
@@ -41,19 +58,37 @@ Each entry in `claims` needs a matching `evidence` entry. Set `file` relative to
 - Include direct links to the proof, its actual premises (#premises), limitations (#limits) and derivation. Explain the symbols and how to use the formulas (#use). Provide a reproducible, explicitly labelled worked appendix (#example). Distinguish assumed numbers from observation. Keep the review slot outside the article, between `<!-- begin prose report -->` and `<!-- end prose report -->`.
 - A new reader sees only the article and supplies the argument and a fresh transfer question. An independent reviewer then gets the frozen plan and sources. Check every assertion, name any missing reasoning, and try deleting each paragraph. Give the shortest honest explanation. Separate defects in the proof, drift in the article and wording. See [the grading instructions](README.md). After any substantive edit repeat the blind reading and grade. Keep a shorter version only when readers can still state the conditions and the answer.
 
-## D · Run and release
+## D · Run the same review on every page
 
-Use the three versioned JSON records beside the pages. Copy the structure from the [dark-matter pilot](https://github.com/ChrisBergstromBeamish/yang-mass-gap/tree/bare-wave-pages/docs/lean-proofs) using a fresh slug and independent judgments. Keep a local clone of the proof repository containing the specified commit. All commands run from this directory, with the project paths substituted.
+1. Freeze a purpose and the essential steps for **each** page under `readings.summary`, `readings.specification` and `readings.derivation`. Each object has `purpose` (text) and `essential` (a list). Move the old summary fields there when upgrading. The author, claims, required IDs by role, evidence, proof revision and direct proof links stay in the shared plan.
+2. Wrap the entire explanation in `<article id="story">` on each page. Give each paragraph, list item, formula (`div.dm`) and technical table row (including column labels) an ID and `data-claim`. Keep essential math and numbers inside the reading. Use navigation for utility links. Include the proof, premises and limitations on each page. Keep the report slot inside main and outside the article.
+3. Give a fresh reader only the output of `--reading`. Check that the extraction includes all substantive text. Before revealing the plan, record the purpose, reasoning, uncertainty and answer to a fresh case. For a specification require a different calculation. For a derivation ask what changes when an assumption is removed. Use a fresh reading for each page.
+4. Compare the reading with the plan and evidence. Apply the [seven checks](README.md#grade-the-seven-checks). Cite the passage, name any concealed gap, explain the missing inference and give the smallest repair. Report changes to the question, units, signs, scope or conclusion under drift. Try cutting each paragraph. Record the shortest complete explanation.
+5. Count essential reasoning steps, steps recovered and avoidable operations. The ratio is recovered / (essential + avoidable). Keep details that let readers reproduce an answer. Word count cannot measure understanding.
+6. Require at least **90/100 on each page**. Any missing essay role, concealed central gap or missed essential step blocks publication. Never average grades. Revise the affected text and repeat its reading. A shared plan change requires rechecking all three reviews.
+
+### Reproduce the checks
+
+From this directory, let SITE be the page folder, LEAN the local proof checkout and PAGE each actual HTML filename without its extension. Start with inspect, then repeat the reading and grading commands with each PAGE. The input records follow the [review schema](README.md#input-records).
 
 ```sh
 python publish.py inspect SITE/topic-plan.json --proof-root LEAN
-python grade.py SITE/topic.html --plan SITE/topic-plan.json --json
-python grade.py SITE/topic.html --plan SITE/topic-plan.json --blind SITE/topic-blind.json --json
-python grade.py SITE/topic.html --plan SITE/topic-plan.json --blind SITE/topic-blind.json --review SITE/topic-review.json
-python publish.py report SITE/topic-plan.json --proof-root LEAN
-python publish.py check SITE/topic-plan.json --proof-root LEAN --guide SITE/section.html
+python grade.py SITE/PAGE.html --reading
+python grade.py SITE/PAGE.html --plan SITE/topic-plan.json --json
+python grade.py SITE/PAGE.html --plan SITE/topic-plan.json --blind SITE/PAGE-blind.json --json
+python grade.py SITE/PAGE.html --plan SITE/topic-plan.json --blind SITE/PAGE-blind.json --review SITE/PAGE-review.json
 ```
 
-The first command verifies the three roles, local anchors, declarations and exact evidence using Git. Record its `page_versions` fingerprints in the independent review. Incomplete grade runs supply hashes for the next reviewer and exit nonzero. A reviewer must reassess changed text before updating a fingerprint. The report command writes only the summary's marked slot after an eligible review. Check is read-only. It detects stale pages, plan, blind record or published score. No command grants a physics verdict or pushes to GitHub.
+Both records name the matching `role`. In each review put only that role and its fingerprint from inspect in `page_versions`, e.g. `{"specification":"<digest>"}`. An incomplete grade deliberately exits 2 while supplying hashes. Give the blind reader no author notes, claim IDs or previous scores.
 
-Before release, compare the site's intended page list against what was actually checked. Inspect mobile and desktop, print, navigation, empty links and cited section anchors. Link the result from the section guide with its current grade, report, premises and limits. Show that 100 is best. With --guide the check requires relative links to the three pages plus a link to the summary’s #prose-review with its exact score such as 94/100 in the link text. Omit --guide during drafting. The score belongs to one article. Submit the complete change for review, verify the remote tree, then check the deployed links after merge. Reopen downstream checks when their source changes.
+```sh
+python publish.py report SITE/topic-plan.json --proof-root LEAN
+python publish.py check SITE/topic-plan.json --proof-root LEAN
+python publish.py pack SITE/topic-plan.json --proof-root LEAN --output Articles.zip
+```
+
+Report validates all three readings before updating any marked slot. A failed review leaves the previous scores untouched. Check is read-only and rejects stale reviews and displays. Use the optional read-only `check --guide PATH` only for a separately requested guide. It verifies the links and corresponding grades without modifying the guide.
+
+Pack checks the current reports and creates a new ZIP from the plan's page list. Keep every grade and explanation in its own HTML file. Omit links to local review records, extra indexes, previous articles and the sitemap. Extract the ZIP into an empty directory. Verify the exact file list, internal links, calculator and reports. Open the summary first. Check that the proof links clearly identify their online destinations.
+
+Verify arithmetic, proof approval, desktop and phone layouts, navigation and links. An editorial grade confers no proof approval. Verify the remote files after uploading and the public links after merge.

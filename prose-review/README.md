@@ -18,7 +18,16 @@ Without a review the first two commands intentionally exit **2**. Inspect
 a long paragraph, a claim of obviousness or a closing paragraph with different
 vocabulary signals where to look. None proves a defect or earns points.
 
+## Choose the scope
+
+For a section rebuild, start with the requested articles and their current specifications. Older pages can suggest ideas. Check each proposed obligation against today's question and evidence. Leave old menus, overviews and unrelated articles alone. The [article workflow](WORKFLOWS.md) starts in an empty directory and can package only the reviewed HTML pages.
+
 ## Run an independent review
+
+Every article needs a beginning that answers a question, a body that explains it and a closing that says exactly what follows. Treat numerical specifications and derivations as articles. Run the [publication loop](WORKFLOWS.md) for every role separately. A summary score belongs only to that summary.
+
+Use `python prose-review/grade.py page.html --reading` for the reader copy. Use `--role specification` (or summary or derivation) to verify the role in main. On technical pages the reader receives formulas and table rows inside the story. Check the displayed math against the extraction before review. Keep controls, references and report panels outside the argument.
+
 
 1. Freeze a plan before writing. Use the intended reader's background to decide
    which reasoning steps are indispensable. Keep it outside the writer's control.
@@ -147,11 +156,9 @@ Use one `<article id="story">` with stable paragraph IDs, for example
 The tool falls back to article, main, body or fragment. Untagged blocks use
 positional IDs such as `@2` when an ID is absent. Supply a review `mapping`
 such as `{"@2":["loan"]}` for every block without claim tags. The combined
-claim IDs must match the plan. A [three-page plan](WORKFLOWS.md) may limit
-the required IDs to its nonempty `required.summary` subset. Every additional
-ID must still be in `claims`. Select one story if several roots compete.
+claim IDs must match the plan. A [three-page plan](WORKFLOWS.md) specifies required claims and reading objectives for each role. Every claim ID must be in `claims`. Select one story if several roots compete.
 
-Navigation, footers, sidebars, optional details, figures, tables, code listings,
+Navigation, footers, sidebars, optional details, figures, tables outside technical readings, code listings,
 hidden elements, common controls, duplicate math annotations and grade panels
 are outside the reading. Put reports outside the story. Mark residual extras
 with `data-prose-ignore`. Inspect the extracted text against the actual page,
