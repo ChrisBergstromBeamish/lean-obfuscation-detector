@@ -5,6 +5,13 @@ compares a compiled theorem with an independently written claim. It traces
 the assumptions, definitions and lemmas the theorem actually references.
 It runs locally without an AI model or a service.
 
+## Riemann Hypothesis audit
+
+Agents running the [Riemann proof audit](RIEMANN_AUDIT.md) should start with
+the pinned revision and controls in that guide. Return the completed
+[report template](RIEMANN_REPORT.md) with the raw evidence, including any
+checks that could not finish.
+
 ## Strict review of a submitted proof
 
 Use separate controls for the claim and the evidence offered for it.
