@@ -2,6 +2,7 @@
 from contextlib import redirect_stderr, redirect_stdout
 from io import StringIO
 import json
+import re
 from pathlib import Path
 import subprocess
 import sys
@@ -75,6 +76,9 @@ class Publication(unittest.TestCase):
         self.start()
         plan = publish.load(self.plan_path)
         full, blind, review = inputs()
+        purpose, essential = full.pop("purpose"), full.pop("essential")
+        plan["readings"] = {r: dict(purpose=purpose + " " + r, essential=essential)
+                            for r in plan["pages"]}
         plan.update(full, repository="example/library", revision=REV,
                     required={r: ["loan"] for r in plan["pages"]},
                     evidence={"loan": dict(kind="premise", file="loans.txt", match=SOURCE)},
@@ -83,19 +87,26 @@ class Publication(unittest.TestCase):
         for role, name in plan["pages"].items():
             path = self.folder / name
             text = path.read_text(encoding="utf8")
-            if role == "summary":
-                story = PAGE[PAGE.index("<article"):PAGE.index("</article>")]
-                text = text[:text.index("<article")] + story + text[text.index("</article>"):]
+            before, rest = text.split('<article id="story">')
+            story, after = rest.split("</article>")
+            middle = re.sub(r"<p .*?</p>", "", story)
+            body = PAGE[PAGE.index('<p id="a"'):PAGE.index("</article>")]
+            body = body.replace('<p id="b"', middle + '<p id="b"').replace("desk", role + " desk")
+            text = before + '<article id="story">' + body + "</article>" + after
             text = text.replace("RESULT", "loan").replace("TODO", "The borrower returns the book.")
             text = text.replace("</main>", f'<a href="{URL}">Loan terms</a></main>')
             path.write_text(text, encoding="utf8", newline="\n")
         paths, hashes = publish.verify(plan, self.folder, self.folder)
         self.assertEqual(paths["summary"], self.summary)
-        review.update(plan_sha256=digest(plan), page_versions=hashes)
-        review["shortest_explanation"] += " <test> & check."
         self.review_path = self.folder / "loan-review.json"
-        self.review_path.write_text(json.dumps(review), encoding="utf8")
-        (self.folder / "loan-blind.json").write_text(json.dumps(blind), encoding="utf8")
+        for role, path in paths.items():
+            _, blind, review = inputs(path.read_text(encoding="utf8"))
+            blind.update(role=role)
+            review.update(role=role, plan_sha256=digest(plan), blind_sha256=digest(blind),
+                          page_versions={role: hashes[role]})
+            review["shortest_explanation"] += " <test> & check."
+            path.with_name(path.stem + "-review.json").write_text(json.dumps(review), encoding="utf8")
+            path.with_name(path.stem + "-blind.json").write_text(json.dumps(blind), encoding="utf8")
 
     def test_scaffold_preserves_inputs_and_connects_pages(self):
         self.start()
@@ -191,17 +202,59 @@ class Publication(unittest.TestCase):
         self.fixture()
         pages = publish.paths_for(publish.load(self.plan_path), self.folder)
         links = "".join(f'<a href="{p.name}">Read</a>' for p in pages.values())
-        label = '<a href="loan.html#prose-review">Report · 94/100</a>'
+        scores = dict(summary=94, specification=95, derivation=96)
+        label = "".join(f'<a href="{p.name}#prose-review">Report · {scores[r]}/100</a>'
+                        for r, p in pages.items())
         self.nav.write_text(links + label, encoding="utf8")
-        publish.check_guide(self.nav, pages, 94)
+        publish.check_guide(self.nav, pages, scores)
         with self.assertRaisesRegex(ValueError, "stale grade"):
-            publish.check_guide(self.nav, pages, 4)
+            publish.check_guide(self.nav, pages, dict(scores, derivation=6))
         self.nav.write_text(links + label.replace("loan.html", "other.html"), encoding="utf8")
         with self.assertRaisesRegex(ValueError, "stale grade"):
-            publish.check_guide(self.nav, pages, 94)
+            publish.check_guide(self.nav, pages, scores)
         self.nav.write_text(links.replace("loan-derivation.html", "other.html") + label, encoding="utf8")
         with self.assertRaisesRegex(ValueError, "Guide missing link"):
-            publish.check_guide(self.nav, pages, 94)
+            publish.check_guide(self.nav, pages, scores)
+
+    def test_three_readings(self):
+        self.fixture()
+        src = self.folder / "loan-blind.json"
+        dest = self.folder / "loan-derivation-blind.json"
+        dest.write_bytes(src.read_bytes())
+        self.command("report", "derivation")
+        for path in (self.summary, self.spec, self.derivation):
+            self.assertNotIn("Read the review", path.read_text(encoding="utf8"))
+
+    def test_no_partial_reports_if_one_score_fails(self):
+        self.fixture()
+        path = self.folder / "loan-specification-review.json"
+        obj = publish.load(path)
+        obj["checks"]["drift"]["points"] = 2
+        path.write_text(json.dumps(obj), encoding="utf8")
+        self.command("report", "specification")
+        self.assertIn(publish.START + publish.END, self.summary.read_text(encoding="utf8"))
+
+    def test_summary_only_plan_cannot_approve_other_pages(self):
+        self.fixture()
+        obj = publish.load(self.plan_path)
+        del obj["readings"]["derivation"]
+        self.plan_path.write_text(json.dumps(obj), encoding="utf8")
+        self.command("report", "every page")
+
+    def test_individual_reports_and_stale_technical_grade(self):
+        self.fixture()
+        self.command("report")
+        for page in (self.summary, self.derivation, self.spec):
+            text = page.read_text(encoding="utf8")
+            self.assertIn('href="' + page.stem + '-blind.json"', text)
+            self.assertIn('href="' + page.stem + '-review.json"', text)
+        self.edit(self.spec, "100/100", "98/100")
+        self.command("check", "specification")
+
+    def test_no_detached_technical_explanation(self):
+        self.fixture()
+        self.edit(self.spec, "</article>", '</article><div class="dm">Unsupported equation</div>')
+        self.command("inspect", "complete technical explanation")
 
     def test_duplicate_report_slot_rejected(self):
         self.fixture()

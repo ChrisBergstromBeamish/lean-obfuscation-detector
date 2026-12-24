@@ -77,25 +77,31 @@ def start(folder, slug, title, section, template, nav, nav_url):
                lambda m: '<li>' + m[1] + '<a href="' + escape(nav_url) + '">' + m[2] + '</a></li>', n)
     outputs = {}
     for role, name in pages.items():
-        text = ""
+        text = '<!-- begin prose report --><!-- end prose report -->\n<article id="story">\n'
+        text += '<p id="promise" data-claim="RESULT">TODO · Ask one question and give the answer.</p>\n'
         if role == "summary":
-            text += '<!-- begin prose report --><!-- end prose report -->\n<article id="story">\n'
-            for k in ["promise", "explain", "return"]:
-                text += f'<p id="{k}" data-claim="RESULT">TODO</p>\n'
-            text += "</article>\n"
+            text += '<p id="explain" data-claim="RESULT">TODO · Show why the answer follows.</p>\n'
         for i, label in enumerate(SECTIONS[role], 1):
+            if role == "summary" and i == 1 or label == "Lean proof chain":
+                text += '<p id="return" data-claim="RESULT">TODO · Answer again with the limit.</p>\n</article>\n'
+            key = label.lower().replace(" ", "-")
             heading = (str(i) + ". " if role == "specification" else "") + label
-            text += f'<h2 id="{label.lower().replace(" ", "-")}">{heading}</h2>\n'
+            text += f'<h2 id="{key}">{heading}</h2>\n'
             if label == "Validation":
                 f = pages["derivation"]
-                text += f'<p><a href="{f}">Derivation</a></p>\n<p><a href="{f}#lean-proof-chain">Lean proof chain</a></p>\n'
+                text += (f'<nav aria-label="Validation"><a href="{f}">Derivation</a><br>\n'
+                         f'<a href="{f}#lean-proof-chain">Lean proof chain</a></nav>\n')
             else:
-                text += '<p data-claim="RESULT">TODO</p>\n'
+                text += f'<p id="{key}-text" data-claim="RESULT">TODO</p>\n'
+        if role == "specification":
+            text += ('<p id="return" data-claim="RESULT">TODO · State the computed answer '
+                     'and its limit.</p>\n</article>\n')
         full = title if role == "summary" else title + " — " + LABELS[role]
         outputs[name] = shell(src, n, pages, role, full, section, "TODO", text)
-    plan = dict(slug=slug, author="", purpose="", repository="", revision="", pages=pages,
+    plan = dict(slug=slug, author="", repository="", revision="", pages=pages,
                 claims={"RESULT": ""}, evidence={"RESULT": {"kind": "theorem", "file": "", "match": ""}},
-                required={role: ["RESULT"] for role in LABELS}, essential=[], reader_links=[])
+                required={role: ["RESULT"] for role in LABELS}, reader_links=[],
+                readings={role: {"purpose": "", "essential": []} for role in LABELS})
     outputs[slug + "-plan.json"] = json.dumps(plan, indent=2) + "\n"
     if any((folder / f).exists() for f in outputs):
         raise ValueError("A destination already exists. Keep the existing work.")

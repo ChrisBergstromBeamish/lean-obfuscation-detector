@@ -11,6 +11,7 @@ import sys
 
 WEIGHTS = dict(essay=20, purpose=10, understanding=20, drift=20, efficiency=10,
                transfer=10, deletion=10)
+ROLES = ("summary", "specification", "derivation")
 HEADINGS = set("h1 h2 h3 h4 h5 h6".split())
 BLOCKS = HEADINGS | set("p li dt dd blockquote div section main article body header".split())
 OMIT = set("""head nav aside footer details summary script noscript style template
@@ -30,11 +31,12 @@ def digest(value):
     return sha256(data.encode("utf8")).hexdigest()
 
 
-def skip(tag, attrs):
+def skip(tag, attrs, technical=False):
     labels = set((attrs.get("class", "") + " " + attrs.get("id", "")).lower().split())
-    if tag == "div" and set(attrs.get("class", "").split()) & {"eq", "top", "tag"}:
+    excluded_divs = {"top", "tag"} if technical else {"eq", "top", "tag"}
+    if tag == "div" and set(attrs.get("class", "").split()) & excluded_divs:
         return True
-    return (tag in OMIT or labels & CHROME or "hidden" in attrs
+    return ((tag in OMIT and not (technical and tag == "table")) or labels & CHROME or "hidden" in attrs
             or "data-prose-ignore" in attrs or "data-grade-report" in attrs
             or attrs.get("role") in {"navigation", "contentinfo", "complementary"}
             or attrs.get("aria-hidden", "").lower() == "true"
@@ -51,12 +53,20 @@ class Narrative(HTMLParser):
         self.rank = 0
         self.runs = []
         self.scopes = Counter()
+        self.role = "summary"
+        self.errors = []
+        self.cells = 0
 
     def handle_starttag(self, tag, pairs):
         attrs = {k: v or "" for k, v in pairs}
         _, hidden, rank, block = self.stack[-1]
-        hidden = hidden or bool(skip(tag, attrs))
+        technical = self.role in ("specification", "derivation") and rank == 4
+        hidden = hidden or bool(skip(tag, attrs, technical))
         if not hidden:
+            if tag == "main" and "data-page" in attrs:
+                self.role = attrs["data-page"]
+                if self.role not in ROLES:
+                    self.errors.append("Unknown main data-page role.")
             key = attrs.get("id", "")
             level = 4 if tag == "article" and key == "story" else {
                 "article": 3, "main": 2, "body": 1}.get(tag, 0)
@@ -64,10 +74,24 @@ class Narrative(HTMLParser):
                 self.scopes[level] += 1
             rank = max(rank, level)
             self.rank = max(self.rank, rank)
-            if tag in BLOCKS:
+            formula = tag == "div" and "dm" in attrs.get("class", "").split()
+            if technical and (tag == "tr" or formula):
                 block = (tag, key, attrs.get("data-claim", "").split())
-            if tag == "br":
-                self.handle_data(" ")
+                if not key.strip() or not block[2]:
+                    kind = "formula" if formula else "table row"
+                    self.errors.append(f"Each visible {kind} needs its own id and data-claim.")
+                self.cells = 0
+            elif technical and block[0] == "tr":
+                if tag in ("th", "td"):
+                    if self.cells:
+                        self.handle_data(" | ")
+                    self.cells += 1
+            elif tag in BLOCKS:
+                block = (tag, key, attrs.get("data-claim", "").split())
+            if technical and tag in ("sub", "sup"):
+                self.handle_data("_(" if tag == "sub" else "^(")
+            elif tag == "br":
+                self.handle_data(" ⏎ " if technical else " ")
         if tag not in VOID:
             self.stack.append((tag, hidden, rank, block))
             if tag == "math":
@@ -78,6 +102,8 @@ class Narrative(HTMLParser):
                 self.handle_data(" ")
 
     def handle_endtag(self, tag):
+        if tag in ("sub", "sup") and self.role in ("specification", "derivation") and self.stack[-1][2] == 4:
+            self.handle_data(")")
         if tag == "math":
             self.handle_data("⟧ ")
         elif tag in ("msup", "msub", "msubsup", "mfrac", "msqrt", "mroot"):
@@ -95,7 +121,7 @@ class Narrative(HTMLParser):
             self.runs.append((rank, block, []))
         self.runs[-1][2].append(data)
 
-    def extract(self, html):
+    def extract(self, html, role=None):
         self.feed(html)
         self.close()
         blocks = []
@@ -105,6 +131,14 @@ class Narrative(HTMLParser):
                 continue
             blocks.append(dict(tag=tag, id=key or f"@{len(blocks)+1}", claims=claims,
                                text=text))
+        if role is not None and role != self.role:
+            self.errors.append(f"Expected role {role}, found {self.role}.")
+        if self.role in ("specification", "derivation"):
+            if not self.scopes[4]:
+                self.errors.append('A technical page needs <article id="story">.')
+            body = [b for b in blocks if b["tag"] not in HEADINGS]
+            if body and (body[0]["tag"] != "p" or body[-1]["tag"] != "p"):
+                self.errors.append("A technical essay must open and close with prose paragraphs.")
         return blocks
 
 
@@ -167,24 +201,35 @@ def references(record, ids, name="evidence"):
     return seq
 
 
-def plan_inputs(plan):
-    strings(plan, "author", "purpose")
+def reading_for(plan, role):
+    if "readings" not in plan:
+        return plan
+    readings = plan["readings"]
+    require(isinstance(readings, dict) and isinstance(readings.get(role), dict),
+            f"Supply a reading plan for {role}.")
+    return readings[role]
+
+
+def plan_inputs(plan, role="summary"):
+    strings(plan, "author")
+    reading = reading_for(plan, role)
+    strings(reading, "purpose")
     claims = plan.get("claims")
     require(isinstance(claims, dict) and claims, "Plan needs a claims object.")
     for name in claims:
         require(re.fullmatch(r"\S+", name), "Use single-token claim IDs.")
         strings(claims, name)
-    steps = items(plan, "essential")
+    steps = items(reading, "essential")
     require(steps and all(isinstance(s, str) and s.strip() for s in steps),
             "List essential reasoning steps before reviewing.")
     require(len({" ".join(s.casefold().split()) for s in steps}) == len(steps),
             "Repeated essential step. Count it only once.")
     groups = plan.get("required", {})
     require(isinstance(groups, dict), "Expected a required object.")
-    required = groups.get("summary", list(claims))
+    required = groups.get(role, None if "readings" in plan else list(claims))
     require(isinstance(required, list) and required and
             all(isinstance(c, str) and c in claims for c in required),
-            "List valid claim IDs in required.summary.")
+            f"List valid claim IDs in required.{role}.")
     return set(required)
 
 
@@ -204,10 +249,10 @@ def compare_claims(body, claims, required, mapping):
 
 def score(report, body, plan, blind, review, required):
     ids = [b["id"] for b in body]
-    claims, steps = plan["claims"], plan["essential"]
+    claims, steps = plan["claims"], reading_for(plan, report["role"])["essential"]
     strings(review, "reviewer", "shortest_explanation")
     for role in (blind["reader"], review["reviewer"]):
-        require(role.strip().casefold() != plan["author"].strip().casefold(),
+        require(role.casefold().split() != plan["author"].casefold().split(),
                 "Use a reader and reviewer independent of the author.")
     for field in ("page_sha256", "blind_sha256", "plan_sha256"):
         require(review.get(field) == report[field], f"Review has missing or stale {field}.")
@@ -276,11 +321,13 @@ def score(report, body, plan, blind, review, required):
                   status="recommend" if total >= 90 and not blockers else "revise")
 
 
-def grade(html, plan=None, blind=None, review=None):
+def grade(html, plan=None, blind=None, review=None, role=None):
     parser = Narrative()
-    blocks = parser.extract(html)
+    blocks = parser.extract(html, role)
+    role = parser.role
     body = [b for b in blocks if b["tag"] not in HEADINGS]
-    report = dict(status="incomplete", total=None, scores={}, blockers=[], errors=[],
+    report = dict(status="incomplete", total=None, scores={}, blockers=[],
+                  errors=parser.errors, role=role,
                   diagnostics=list(diagnose(body)), blocks=blocks, page_sha256=digest(blocks),
                   plan_sha256=digest(plan) if plan is not None else None,
                   blind_sha256=digest(blind) if blind is not None else None,
@@ -299,7 +346,11 @@ def grade(html, plan=None, blind=None, review=None):
             errors.append(f"Supply --{name} as a JSON object.")
     try:
         if isinstance(plan, dict):
-            required = plan_inputs(plan)
+            required = plan_inputs(plan, role)
+            if "readings" in plan:
+                for name, record in (("blind", blind), ("review", review)):
+                    if isinstance(record, dict) and record.get("role") != role:
+                        errors.append(f"Expected {name} role {role}.")
             claims = plan["claims"]
             used = {name for b in body for name in b["claims"]}
             if used - set(claims):
@@ -351,14 +402,27 @@ def main():
     cli.add_argument("page", type=Path)
     for name in ("plan", "blind", "review"):
         cli.add_argument("--"+name, type=Path)
-    cli.add_argument("--json", action="store_true", help="include the extracted blocks and digests")
+    cli.add_argument("--role", choices=ROLES, help="verify the page's declared role")
+    output = cli.add_mutually_exclusive_group()
+    output.add_argument("--json", action="store_true", help="include the extracted blocks and digests")
+    output.add_argument("--reading", action="store_true", help="print only the essay for a blind reader")
     args = cli.parse_args()
     try:
         html = args.page.read_text(encoding="utf-8-sig")
+        if args.reading:
+            parser = Narrative()
+            blocks = parser.extract(html, args.role)
+            if parser.errors or parser.scopes[parser.rank] > 1 or not blocks:
+                raise ValueError("Cannot extract a single reading for this page and role.")
+            print("\n\n".join(b["text"].replace(" ⏎ ", "\n") for b in blocks))
+            return 0
         records = [json.loads(path.read_text(encoding="utf-8-sig"), object_pairs_hook=unique_object)
                    if path else None for path in (args.plan, args.blind, args.review)]
-        report = grade(html, *records)
+        report = grade(html, *records, role=args.role)
     except (OSError, ValueError) as error:
+        if args.reading:
+            print(error, file=sys.stderr)
+            return 2
         report = dict(status="incomplete", total=None, scores={}, errors=[str(error)])
     if args.json:
         print(json.dumps(report, indent=2, allow_nan=False))
