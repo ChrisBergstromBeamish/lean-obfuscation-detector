@@ -233,13 +233,20 @@ def verify(plan, folder, root):
     return paths, hashes
 
 
+def effort_summary(recovered, steps, extra):
+    unit = "step" if steps == 1 else "steps"
+    added = "1 extra step" if extra == 1 else f"{extra} extra steps" if extra else "no extra steps"
+    return (f"The reader recovered {recovered} of {steps} essential {unit}. "
+            f"The reviewer counted {added}. "
+            f"The ratio of steps recovered to estimated total effort is {recovered}/{steps + extra}.")
+
+
 def render(g, review, blind, plan, role, stem):
     reading = plan["readings"][role]
     label = dict(summary="summary", specification="numerical specification", derivation="derivation")[role]
     esc = lambda x: html.escape(str(x))
     nums = review["effort"]
     steps, recovered = len(reading["essential"]), len(nums["recovered"])
-    effort = steps + len(nums["extra"])
     rows = []
     for key, (name, weight) in CHECKS.items():
         check = review["checks"].get(key, nums)
@@ -265,7 +272,7 @@ def render(g, review, blind, plan, role, stem):
 {body}
 </tbody></table>
 <p><strong>Reasoning the reader needs</strong></p><ol>{reasoning}</ol>
-<p>The reader recovered {recovered} of {steps} steps. Estimated load is {effort} steps including {len(nums["extra"])} extra demands. The ratio is {recovered}/{effort}. These are editorial estimates.</p>{extra}
+<p>{effort_summary(recovered, steps, len(nums["extra"]))}</p>{extra}
 <p><strong>Can a reader use it?</strong> {esc(blind["transfer_question"])} {esc(blind["transfer_answer"])}</p>
 <p><strong>Shortest explanation</strong> · {esc(review["shortest_explanation"])}</p>
 {gaps}

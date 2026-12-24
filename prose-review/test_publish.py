@@ -251,6 +251,16 @@ class Publication(unittest.TestCase):
         self.edit(self.spec, "100/100", "98/100")
         self.command("check", "specification")
 
+    def test_effort_summary(self):
+        one = publish.effort_summary(1, 1, 1)
+        self.assertIn("1 of 1 essential step.", one)
+        self.assertIn("1 extra step.", one)
+        self.assertIn("1/2.", one)
+        self.assertIn("no extra steps.", publish.effort_summary(5, 5, 0))
+        two = publish.effort_summary(3, 4, 2)
+        self.assertIn("2 extra steps.", two)
+        self.assertIn("3/6.", two)
+
     def test_no_detached_technical_explanation(self):
         self.fixture()
         self.edit(self.spec, "</article>", '</article><div class="dm">Unsupported equation</div>')
