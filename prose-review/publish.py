@@ -284,7 +284,7 @@ def render(g, review, blind, plan, role, stem, *, portable=False):
     reasoning = "".join("<li>" + esc(step) + "</li>" for step in reading["essential"])
     return f'''
 <details id="prose-review" class="audit" data-review="{esc(g['review_sha256'])}">
-<summary>AI Slop grade · {g["total"]}/100 · Read the review</summary>
+<summary id="open-review" class="review-trigger" title="Read the review">AI Slop grade · {g["total"]}/100</summary>
 <p>100 is best. This editorial score covers the {label}’s explanation. The mathematical checks are separate.</p>
 <p><strong>Question</strong> · {esc(reading["purpose"])}</p>
 <p><strong>What the reader understood</strong> · {esc(blind["purpose"])}</p>
@@ -299,14 +299,51 @@ def render(g, review, blind, plan, role, stem, *, portable=False):
 {gaps}
 <p class="review">Review by {esc(review["reviewer"])} · Blind reading by {esc(blind["reader"])}{records}</p>
 </details>
+''' + REVIEW_POPUP
+
+
+# Keep the report readable as native details without JavaScript or dialog support.
+REVIEW_POPUP = '''
 <script>
-(function(){{
-  function revealReport(){{
-    if (location.hash === '#prose-review') document.getElementById('prose-review').open = true;
-  }}
+(function(){
+  const report = document.getElementById('prose-review');
+  const summary = report.querySelector('summary');
+  const dialog = document.createElement('dialog');
+  let open = () => { report.open = true; };
+  if (typeof dialog.showModal === 'function') {
+    const trigger = document.createElement('button');
+    trigger.type = 'button';
+    trigger.id = summary.id;
+    trigger.className = summary.className;
+    trigger.textContent = summary.textContent;
+    trigger.title = summary.title;
+    trigger.setAttribute('aria-haspopup', 'dialog');
+    trigger.setAttribute('aria-controls', report.id);
+    dialog.id = report.id;
+    dialog.className = report.className;
+    dialog.dataset.review = report.dataset.review;
+    dialog.setAttribute('aria-label', trigger.textContent + ' · Prose review');
+    const close = document.createElement('button');
+    close.type = 'button';
+    close.textContent = 'Close review';
+    close.autofocus = true;
+    close.addEventListener('click', () => dialog.close());
+    dialog.addEventListener('click', e => {
+      if (e.target.closest('a[href^="#"]')) dialog.close();
+    });
+    summary.remove();
+    dialog.append(close, ...report.children);
+    report.replaceWith(trigger);
+    trigger.closest('main').append(dialog);
+    open = () => { if (!dialog.open) dialog.showModal(); };
+    trigger.addEventListener('click', open);
+  }
+  function revealReport(){
+    if (location.hash === '#prose-review') open();
+  }
   revealReport();
-  window.addEventListener('hashchange',revealReport);
-}})();
+  window.addEventListener('hashchange', revealReport);
+})();
 </script>
 '''
 

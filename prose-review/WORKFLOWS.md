@@ -31,6 +31,12 @@ This creates three linked HTML drafts and a plan in SITE. The optional section n
 
 Each entry in `claims` needs a matching `evidence` entry. Set `file` relative to the proof repository, `match` to a unique exact quotation and `kind` to definition, premise, theorem, consequence or limit. Each theorem match names its Lean declaration. Set `reader_links` to the full revision-pinned premise, claim, proof and scope links. Put all four on every page. Keep the plan and the raw reading with the review for reproducibility.
 
+## Where to look for a premise
+
+For this physics library, check **Geometry and Collapse** first. They may contain all the premises we need. Check **Granularity** next, especially for limits on which packets or outcomes are allowed. We expect these three sources to cover most or all premises. Use that expectation to guide the search. Cite the passage that actually supplies each assumption, including any source outside those three.
+
+Keep measurements separate from premises. If a result follows from premises already on file, record it as a direct consequence under its parent ID and show the deduction. If an input is still missing, name it and keep the claim conditional.
+
 ## One record for the three writers
 
 1. Give the result a stable ID and pin the proof commit. Check the original question, primary sources, exact claims, proof build, definitions, dependencies, unresolved inputs and independent review. Reuse a catalog ID only if its meaning agrees. A proof about energy in a region and a proof about a detector's frequency band answer different questions.
@@ -66,6 +72,12 @@ Each entry in `claims` needs a matching `evidence` entry. Set `file` relative to
 4. Compare the reading with the plan and evidence. Apply the [seven checks](README.md#grade-the-seven-checks). Cite the passage, name any concealed gap, explain the missing inference and give the smallest repair. Report changes to the question, units, signs, scope or conclusion under drift. Try cutting each paragraph. Record the shortest complete explanation.
 5. Count essential reasoning steps, steps recovered and avoidable operations. The ratio is recovered / (essential + avoidable). Keep details that let readers reproduce an answer. Word count cannot measure understanding.
 6. Require at least **90/100 on each page**. Any missing essay role, concealed central gap or missed essential step blocks publication. Never average grades. Revise the affected text and repeat its reading. A shared plan change requires rechecking all three reviews.
+
+### Place the proof links and the grade
+
+On the overview, numerical specification and derivation, group **Lean proof chain**, **Download and test** and **Related proofs** at the left edge, in that order. Place **AI Slop grade · N/100** at the far right, right-aligned. Keep the reading and keyboard order the same as the visual order. The grade opens that page’s full review in a popup.
+
+On a narrow screen, stack or wrap the proof links on the left and keep the grade on the right. Check both edges, all four targets, keyboard focus after closing the review and the displayed score against that article’s report. Keep the controls outside the graded story.
 
 ### Reproduce the checks
 
