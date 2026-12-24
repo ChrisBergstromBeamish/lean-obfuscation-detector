@@ -93,6 +93,9 @@ def review (p : Plan) (idx : Index) (raw graph : Json) (expected : Option String
   if generality == "UNCHECKED" then
     fs := fs.push (flag raw p.target "CLAIM_UNCHECKED"
       "Supply an independent --expect or frozen --contract before accepting the result." (str root "type"))
+  -- Equal printed statements and a matching expression hash give candidates
+  -- for review, not evidence that one proof can replace another.
+  let mut byStatement : Std.HashMap (String × String) (Array String) := {}
   let mut helpers := #[]
   let mut extra := #[]
   let mut wrappers := #[]
@@ -115,6 +118,8 @@ def review (p : Plan) (idx : Index) (raw graph : Json) (expected : Option String
       for b in guards (rows d "binders") do
         premises := premises.push (Json.mkObj [("owner", toJson name), ("binder", b)])
     if kind != "theorem" then continue
+    let key := (str d "typeHash", str d "type")
+    byStatement := byStatement.insert key ((byStatement.getD key #[]).push name)
     if name != p.target then
       helpers := helpers.push name
       if !p.allowedHelpers.contains name then
@@ -139,7 +144,10 @@ def review (p : Plan) (idx : Index) (raw graph : Json) (expected : Option String
         fs := fs.push (flag raw p.target "UNUSED_PLAN_ENTRY"
           "The planned dependency does not participate in the proof. Check if it can be removed." n)
   let unused := (rows raw "findings").filter (str · "code" == "UNUSED_HYPOTHESIS")
+  let duplicates := (byStatement.toList.filterMap fun (_, group) =>
+    if group.size > 1 then some (sorted group) else none).toArray
   return (fs, Json.mkObj [
+    ("repeatedStatements", toJson (duplicates.qsort (fun a b => a[0]! < b[0]!))),
     ("definitions", toJson (sorted definitions)), ("unplannedDefinitions", toJson (sorted unplannedDefs)),
     ("premises", Json.arr premises), ("unusedPlan", toJson (sorted unusedPlan)),
     ("generality", toJson generality), ("helpers", toJson (sorted helpers)),

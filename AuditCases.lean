@@ -97,4 +97,35 @@ def selected : Sample := ⟨none⟩
 
 theorem missingReading : selected.reading = none := rfl
 
+-- Synthetic software tests. The same arithmetic result is proved with and
+-- without an uninformative certificate. Only its second component is read.
+abbrev Gate := Nat → Nat → Nat → Prop
+def allInputs : Gate := fun _ _ _ => True
+def gateAlias : Gate := allInputs
+def notUsed : Gate := fun _ _ _ => False
+theorem bundleProof (n : Nat) : gateAlias n n n ∧ n ≤ boosted n :=
+  ⟨trivial, derived n⟩
+
+theorem carried (s : Nat) : s ≤ boosted s := (bundleProof s).2
+
+def noInputs (_ : Nat) : Prop := False
+theorem emptyGuard (n : Nat) (h : noInputs n) : n = 0 := False.elim h
+
+def sameValue (n : Nat) : Prop := n = (fun x => x) n
+theorem assigned (n : Nat) : sameValue n := rfl
+
+def relation (n m : Nat) : Prop := n = m
+theorem appliedTwice (n : Nat) : relation n n := rfl
+
+def excludes (n : Nat) : Prop := n = 0 → False
+theorem legit : excludes 1 := Nat.one_ne_zero
+
+theorem noMembers (x : Empty) : False := nomatch x
+
+theorem conflicting (P : Prop) (hp : P) (hn : ¬ P) : False := hn hp
+theorem conflictReverse (P : Prop) (hn : ¬ P) (hp : P) : False := hn hp
+theorem automatic : True := trivial
+
+def cleanProbe : Bool := decide (2 ≤ boosted 2)
+
 end AuditCases

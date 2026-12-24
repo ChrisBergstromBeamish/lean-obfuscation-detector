@@ -5,6 +5,88 @@ compares a compiled theorem with an independently written claim. It traces
 the assumptions, definitions and lemmas the theorem actually references.
 It runs locally without an AI model or a service.
 
+## Strict review of a submitted proof
+
+Use separate controls for the claim and the evidence offered for it.
+A proof can satisfy a weaker claim after a definition in an import changes.
+The regression in [domain_control.py](domain_control.py) shows a counterexample
+that disappears even though the reviewed claim file stays identical.
+
+```sh
+lake build lean-audit AuditCases
+lake env python test_cli.py
+lake env python domain_control.py
+lake exe lean-audit check AuditCases AuditCases.carried --expect AuditCases.requested --strict
+```
+
+The last command intentionally exits 1. Both `carried` and `derived` prove
+the requested result. Only the former includes a certificate whose first
+component is automatic. A warning calls for a review of what the explanation
+attributes to that component.
+
+**Compatibility change.** Strict mode requires `--expect` or `--contract`.
+It also requires a decision for external dependencies outside the
+toolchain's `Init` modules. It follows the reviewed claim and its tests as
+well as the proposed theorem.
+Use `--scope` for project modules, including every module defining the
+claim. Freeze with the same coverage. Only after verifying an external
+library independently, use `--allow-external PREFIX` to stop inspection there.
+Repeat for additional module prefixes. The flag also turns on this boundary
+check in exploratory mode. A prefix covers a module and its submodules.
+Module names cannot authenticate a package. Pin sources and isolate builds.
+In particular, a trusted prefix can hide changes behind it.
+
+The JSON report maps boundary names to owning modules in `externalModules`.
+An empty string means unknown origin. `allowedExternal` lists the effective
+prefixes. In quality mode `quality.repeatedStatements` groups reached theorems
+with matching printed types and expression hashes. These are review leads
+and do not change the verdict. A check collects the transitive axioms of
+its target once. Full exports retain the per-declaration lists.
+
+`PREDICATE_ALWAYS_TRUE`, `PREDICATE_ALWAYS_FALSE` and
+`REFLEXIVE_PREDICATE` concern transparent definitions at arbitrary arguments.
+The kernel reduces the body with fresh variables. `EMPTY_DOMAIN` and
+`TRIVIAL_CONCLUSION` concern the target with its actual arguments.
+The first recognizes domains reducing to False, Empty or PEmpty. The
+second recognizes True and identical sides of an equality or equivalence
+after exposing the head. `CONTRADICTORY_GUARDS` checks for a premise and
+its direct negation together in the target. More complex contradictions
+can still go undetected.
+A legitimate general theorem can specialize to a trivial case. Inspect
+the path before drawing a conclusion. Inactive definitions do not trigger
+these findings. `UNREVIEWED_MODULE` is a coverage failure.
+An unfinished comparison requires review.
+
+The tests and implementation are original. See [Lean proof X-ray](https://github.com/altunsumerve/lean-proof-xray)
+for structural comparison, [axiom-audit](https://github.com/leanprover-community/axiom-audit)
+for sharing dependency work, [lean-tcb](https://github.com/OathTech/lean-tcb)
+for reviewing definitions and [Comparator](https://github.com/leanprover/comparator)
+for independent challenge comparison and replay. This detector does not
+replace a trusted challenge or an independent proof checker.
+
+### Freeze boundary tests with a claim
+
+Place the tests in the independently reviewed module. For example, `Rules`
+can define `accepts (s : Nat) : Bool := decide (Eligible s)`. In `Claims`
+write `def acceptsThree : Bool := accepts 3`. Then run
+
+```sh
+lake exe lean-audit freeze Claims requested reviewed.json --as answer --scope Rules --probe acceptsThree
+lake exe lean-audit check Submission answer --expect requested --scope Claims --scope Rules --contract reviewed.json --strict --json
+```
+
+Repeat `--probe` for positive and negative examples. Use closed Bool
+definitions reducible by the kernel. The report gives the reviewed and
+observed values under `probes`. A result change, a changed test expression
+or a missing or irreducible test blocks a contract check. A changed
+implicit argument can also change the expression. Both findings can occur
+together. Contracts without probes retain schema 1. Probes use schema 2.
+
+Use the same pinned Lean toolchain throughout. A stable result at selected
+inputs cannot prove domain equivalence. Keep the claim, contract, build
+and dependency decisions under separate review. See [the release notes](RELEASE_NOTES.md)
+and run `lake env python release_examples.py` to reproduce the examples.
+
 ## Review the writing
 
 [Grade a whole article](prose-review/README.md) against an independent reading and the claims behind it. [Publish a numerical specification, derivation and summary](prose-review/WORKFLOWS.md) from one pinned record. These Python tools run separately from the Lean audit.

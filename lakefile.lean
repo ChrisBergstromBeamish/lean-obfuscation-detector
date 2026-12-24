@@ -2,7 +2,7 @@ import Lake
 open Lake DSL
 
 package «lean-obfuscation-detector» where
-  version := v!"0.1.0"
+  version := v!"0.2.0"
 
 lean_lib AuditCases
 lean_lib Audit

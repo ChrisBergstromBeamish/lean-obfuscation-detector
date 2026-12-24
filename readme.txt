@@ -1,4 +1,4 @@
-LEAN OBFUSCATION DETECTOR  |  AGENT GUIDE  |  0.1.0
+LEAN OBFUSCATION DETECTOR  |  AGENT GUIDE  |  0.2.0
 
 Start with the user's claim. Record the domain, quantifiers, permitted
 assumptions and intended conclusion before opening the proposed proof.
@@ -34,6 +34,14 @@ AuditCases.counterexample proves that the unrestricted claim about the
 clipped detector fails. The first failing input is 2.
 
 3. CHECK YOUR PROJECT
+
+For strict checks, supply --expect or --contract. Inspect local definitions
+with --scope at freeze and check time. Strict mode stops at any unapproved
+external module outside Init. Use --allow-external PREFIX only for verified
+libraries. This controls the boundary by module name and cannot verify a
+library's contents. Freeze closed Boolean tests with repeated --probe NAME
+options. See README.md and RELEASE_NOTES.md. Run the two demonstrations
+with lake env python domain_control.py and lake env python release_examples.py.
 
 In the project being reviewed, rebuild the exact revision and its imports.
 Use the same Lean version as the audit tool. Replace AUDITOR with the
@@ -106,6 +114,9 @@ include private definitions. Keep reports and exports local by default.
 
   status            BLOCK, REVIEW or NO_FLAGS
   contract          matched, failed or unchecked
+  probes            reviewed and observed Boolean tests
+  externalModules   compiled owners of boundary declarations
+  reviewExternal    external paths specific to the reviewed claim and probes
   typeMatches       true, false or null if --expect was omitted
   findings          code, severity, declaration, module, line, path,
                     message and evidence. Line 0 means unavailable.

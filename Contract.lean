@@ -39,6 +39,15 @@ structure Lock where
   references : Array String
   deriving BEq, FromJson, ToJson
 
+/-- Freeze a reviewer's closed Boolean test independently of the submission. -/
+structure Probe where
+  name : String
+  module : String
+  expression : String
+  expressionHash : String
+  result : Bool
+  deriving FromJson, ToJson
+
 structure Spec where
   schema : Nat
   question : String
@@ -50,6 +59,7 @@ structure Spec where
   boundary : Array String
   required : Array String
   forbidden : Array String
+  probes : Array Probe := #[]
   deriving FromJson, ToJson
 
 def sorted (xs : Array String) :=
@@ -93,11 +103,27 @@ def freeze (idx : Index) (source target question : String) : Except String Spec 
     boundary := sorted boundary
     required := #[], forbidden := #[] }
 
+def probe (idx : Index) (name : String) : Except String Probe := do
+  let some d := idx[name]? | throw s!"Probe {name} is outside scope or missing."
+  let .ok result := d.getObjValAs? Bool "probeResult" |
+    throw s!"Probe {name} must be a closed Bool definition that reduces to true or false."
+  return { name, module := str d "module", expression := str d "value",
+           expressionHash := str d "valueHash", result }
+
 def parse (j : Json) : Except String Spec := do
-  let spec : Spec ← fromJson? j
-  if spec.schema != 1 || spec.target.isEmpty || spec.statement.isEmpty ||
+  let version ← j.getObjValAs? Nat "schema"
+  let input := if version == 1 && !(← j.getObj?).contains "probes" then
+    Json.mergeObj j (Json.mkObj [("probes", Json.arr #[])]) else j
+  let spec : Spec ← fromJson? input
+  if (version != 1 && version != 2) || (version == 1) != spec.probes.isEmpty ||
+      spec.target.isEmpty || spec.statement.isEmpty ||
       spec.statementHash.isEmpty || spec.source.isEmpty then
     throw "invalid contract or unsupported schema"
+  if (sorted (spec.probes.map (·.name))).size != spec.probes.size then
+    throw "duplicate probe name"
+  for p in spec.probes do
+    if p.name.isEmpty || p.module.isEmpty || p.expression.isEmpty || p.expressionHash.isEmpty then
+      throw "incomplete probe"
   let keys := (← (toJson spec).getObj?)
   for (k, _) in (← j.getObj?) do
     if !keys.contains k then throw s!"unknown contract field {k}"
@@ -129,6 +155,23 @@ def check (idx : Index) (report : Json) (spec : Spec) : Except String (Array Jso
   let target := str report "target"
   let now ← freeze idx target target ""
   let mut found := #[]
+  -- Probe observations are independent evidence, not dependency edges.
+  for p in spec.probes do
+    match probe idx p.name with
+    | .error reason =>
+      found := found.push (issue target "PROBE_UNAVAILABLE" reason p.name)
+    | .ok actual =>
+      if actual.module != p.module || actual.expressionHash != p.expressionHash ||
+          actual.expression != p.expression then
+        found := found.push (issue target "PROBE_CHANGED"
+          s!"The reviewed test {p.name} itself changed."
+          s!"expected {p.module}: {p.expression} | found {actual.module}: {actual.expression}")
+      -- Changing a synthesized Decidable argument can also change the term.
+      -- Record both facts rather than hiding the lost input.
+      if actual.result != p.result then
+        found := found.push (issue target "PROBE_RESULT_CHANGED"
+          s!"The result of {p.name} changed."
+          s!"{p.expression} | reviewed {p.result}, found {actual.result}")
   if target != spec.target then
     found := found.push (issue target "TARGET_CHANGED"
       "The contract names another theorem." s!"expected {spec.target}, checked {target}")

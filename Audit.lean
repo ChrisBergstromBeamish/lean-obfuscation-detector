@@ -34,6 +34,7 @@ structure Decl where
   conclusion : String
   conclusionDeps? : Option (Array String)
   value? : Option String
+  predicateShape? : Option String
   isGenerated? : Option Bool
   fields? : Option (Array String)
   ctors? : Option (Array String)
@@ -230,7 +231,7 @@ def inspectTheorem (idx : Index) (parents : Parents) (d : Decl) : Array Finding 
         pathTo parents d.name, evidence⟩
   return out
 
-def run (graph : Json) (target : String) : Except String Json := do
+def run (graph : Json) (target : String) (reviewRoots : Array String := #[]) : Except String Json := do
   let g : Graph ← fromJson? graph
   if g.schema != 1 then throw s!"unsupported graph schema {g.schema}"
   let mut idx : Index := {}
@@ -246,6 +247,18 @@ def run (graph : Json) (target : String) : Except String Json := do
   let listed := idx.keysArray.qsort (· < ·)
   let active := listed.filter (fun n => n == target || parents.contains n)
   let outside := (parents.keysArray.filter (fun n => !idx.contains n)).qsort (· < ·)
+  -- A submitted type can be definitionally equal to a claim without
+  -- referencing the same constants. Inspect those extra entry points too.
+  -- Keep this inventory out of proof reachability and required-helper policy.
+  let mut extra := #[]
+  let mut seen := Std.HashSet.ofArray outside
+  for root in reviewRoots do
+    let via := walk idx root
+    for name in names (via.keysArray.push root) do
+      if idx.contains name || seen.contains name then continue
+      seen := seen.insert name
+      extra := extra.push (Json.mkObj [("name", toJson name), ("root", toJson root),
+        ("path", toJson (pathTo via name))])
   let (axioms, trust) := axiomFindings idx target active outside parents
   let mut findings := trust
   let mut inactive := #[]
@@ -255,6 +268,21 @@ def run (graph : Json) (target : String) : Except String Json := do
     if n == target || parents.contains n then
       if d.kind == "theorem" && (n == target || !generated d) then
         findings := findings ++ inspectTheorem idx parents d
+      -- Keep reachability distinct from mathematical necessity. Check both
+      -- statement and proof paths, including intermediate predicates.
+      if let some shape := d.predicateShape? then
+        if shape != "" then
+          let role := if typePaths.contains n then
+            if valuePaths.contains n then "statement and proof" else "statement"
+            else "proof"
+          let (code, msg) := match shape with
+            | "True" => ("PREDICATE_ALWAYS_TRUE", "This predicate reduces to True for arbitrary arguments.")
+            | "False" => ("PREDICATE_ALWAYS_FALSE", "This predicate reduces to False for arbitrary arguments.")
+            | "reflexive" => ("REFLEXIVE_PREDICATE", "Both sides are definitionally equal for arbitrary arguments.")
+            | _ => ("PREDICATE_UNCHECKED", "The kernel comparison did not finish.")
+          findings := findings.push ⟨code, "warning", n,
+            msg ++ " Check its role in the " ++ role ++ ".",
+            pathTo (if typePaths.contains n then typePaths else parents) n, s!"{n} : {d.type} := {d.value?.getD ""}"⟩
       -- A named input can fix an optional tag before the proof starts.
       -- Report the constructor occurrence, without inferring its purpose.
       if d.kind == "def" && !generated d && typePaths.contains n then
@@ -273,6 +301,7 @@ def run (graph : Json) (target : String) : Except String Json := do
     findings := findings.push ⟨"INACTIVE_DECLARATION", "info", n,
       "No dependency path from this target reaches the declaration.", #[], s!"{d.kind} {n} : {d.type}"⟩
   return Json.mkObj [
+    ("reviewExternal", Json.arr extra),
     ("target", toJson target), ("active", toJson active), ("inactive", toJson inactive),
     ("generatedInactive", toJson generatedInactive), ("external", toJson outside),
     ("typeReachable", toJson (active.filter typePaths.contains)),

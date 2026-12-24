@@ -7,19 +7,23 @@ open Lean Contract
 
 namespace Driver
 
-def usage := "lean-audit 0.1.0
+def usage := "lean-audit 0.2.0
   lean-audit check MODULE THEOREM [--expect CLAIM] [--contract FILE] [--scope PREFIX]
-                   [--quality FILE] [--focus NAME] [--strict] [--limit N] [--json]
+                   [--allow-external PREFIX] [--quality FILE] [--focus NAME] [--strict] [--limit N] [--json]
   lean-audit freeze MODULE SOURCE NEW_FILE [--as THEOREM] [--scope PREFIX]
-                    [--question TEXT]
+                    [--question TEXT] [--probe CLOSED_BOOL]
   lean-audit export MODULE [--scope PREFIX]
 Run inside lake env after building the module. Supply fully qualified names.
 SOURCE is a reviewed theorem or a closed definition of type Prop.
-Repeat --scope to follow additional imported modules. Export prints JSON.
+Repeat --scope to inspect imports. Strict requires a claim. External modules
+outside Init require explicit --allow-external PREFIX in strict mode.
+Export prints JSON.
 Exit codes  0 within policy  |  1 findings block  |  2 usage or runtime error"
 
 structure Options where
   scopes : List String := []
+  allowed : List String := []
+  probes : List String := []
   focus : List String := []
   contract : Option String := none
   quality : Option String := none
@@ -34,6 +38,14 @@ def options (cmd : String) (args : List String) (cfg : Options := {}) : Except S
   match args with
   | [] => return cfg
   | "--scope" :: s :: rest => options cmd rest { cfg with scopes := s :: cfg.scopes }
+  | "--allow-external" :: s :: rest =>
+    if cmd != "check" || s.isEmpty || s.startsWith "--" then
+      throw "--allow-external requires a trusted module prefix with check"
+    options cmd rest { cfg with allowed := s :: cfg.allowed }
+  | "--probe" :: s :: rest =>
+    if cmd != "freeze" || s.isEmpty || s.startsWith "--" || cfg.probes.contains s then
+      throw "use each --probe NAME once with freeze"
+    options cmd rest { cfg with probes := s :: cfg.probes }
   | "--focus" :: s :: rest =>
     if cmd != "check" then throw "--focus is a check flag"
     options cmd rest { cfg with focus := s :: cfg.focus }
@@ -75,7 +87,7 @@ def readSpec (file : String) : IO Spec := do
 
 def loadGraph (mod : String) (cfg : Options) (candidate : String := "") : IO Json := do
   let graph ← AuditExport.exportGraph mod (mod :: cfg.scopes)
-    (cfg.expected.map fun n => (candidate, n))
+    (cfg.expected.map fun n => (candidate, n)) candidate cfg.probes
   let ds := rows graph "declarations"
   for scope in cfg.scopes do
     unless ds.any (fun d => str d "module" == scope || (str d "module").startsWith (scope ++ ".")) do
@@ -90,9 +102,14 @@ def saveSpec (mod source file : String) (cfg : Options) : IO UInt32 := do
   if cfg.asName.isNone && str (idx[source]?.getD Json.null) "expectedType" != "" then
     throw <| IO.userError "supply --as THEOREM for a definition of type Prop"
   let spec ← checked (Contract.freeze idx source (cfg.asName.getD source) cfg.question)
-  let _ ← checked (Contract.parse (toJson spec))
+  let probes ← cfg.probes.reverse.toArray.mapM fun name => checked (Contract.probe idx name)
+  let spec := if probes.isEmpty then spec else {spec with schema := 2, probes}
+  let fields ← checked (toJson spec).getObj?
+  let output := if probes.isEmpty then Json.obj (fields.erase "probes")
+                else toJson spec
+  let _ ← checked (Contract.parse output)
   let h ← IO.FS.Handle.mk file .writeNew
-  h.putStrLn (toJson spec).pretty
+  h.putStrLn output.pretty
   h.flush
   IO.println s!"Review {file} before use. Target {spec.target}\n{spec.statement}"
   return 0
@@ -149,18 +166,49 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
   let plan? ← cfg.quality.mapM fun file => do
     let j ← checked (Json.parse (← IO.FS.readFile file))
     checked (Quality.parse j target)
-  let cfg := {cfg with scopes := (plan?.map (·.inspect.toList)).getD [] ++ cfg.scopes}
+  let probes := (spec?.map (·.probes)).getD #[]
+  let cfg := {cfg with scopes := (plan?.map (·.inspect.toList)).getD [] ++ cfg.scopes,
+                       probes := (probes.map (·.name)).toList}
   let graph ← loadGraph mod cfg target
   let idx := index graph
   let some root := idx[target]? | throw <| IO.userError s!"unknown target {target} in scope"
   if str root "kind" != "theorem" then
     throw <| IO.userError s!"{target} has kind {str root "kind"}. Supply a theorem."
-  let raw ← checked (Audit.run graph target)
+  let reviewRoots := (cfg.expected.toList ++ cfg.probes.filter idx.contains).toArray
+  let raw ← checked (Audit.run graph target reviewRoots)
   let focus ← cfg.focus.reverse.mapM (explain idx raw)
   let policy ← match spec? with
     | some spec => checked (Contract.check idx raw spec)
     | none => pure #[]
+  let observations := probes.map fun p => Json.mkObj [
+    ("reviewed", toJson p), ("observed", toJson (Contract.probe idx p.name).toOption)]
   let mut findings := policy ++ rows raw "findings"
+  for check in rows graph "goalChecks" do
+    findings := findings.push (Json.mergeObj
+      (issue target (str check "code") (str check "message") (str check "evidence"))
+      (Json.mkObj [("severity", toJson "warning")]))
+  -- Under strict review every non-Init origin needs a deliberate choice.
+  -- A name prefix is policy only. Check the underlying package separately.
+  let allowedModules := if cfg.strict || !cfg.allowed.isEmpty then
+    ("Init" :: cfg.allowed.reverse).eraseDups else []
+  let mut boundary := #[]
+  let core := Std.HashSet.ofArray (strings graph "verifiedInit")
+  let viaReview := Std.HashMap.ofList ((rows raw "reviewExternal").toList.map fun d =>
+    (str d "name", strings d "path"))
+  for n in strings raw "external" ++ (viaReview.keysArray.qsort (· < ·)) do
+    let origin := str (graph.getObjValD "externalModules") n
+    let allowed := if origin == "Init" || origin.startsWith "Init." then core.contains origin
+      else cfg.allowed.any fun p => origin == p || origin.startsWith (p ++ ".")
+    boundary := boundary.push (n, toJson origin)
+    if !allowedModules.isEmpty && !allowed then
+      findings := findings.push (issue target "UNREVIEWED_MODULE"
+        "This path leaves the reviewed modules. Expand --scope or verify its origin."
+        s!"{n} | module {if origin.isEmpty then "(unknown)" else origin}"
+        (viaReview[n]?.getD (tracePath raw n)))
+  -- An exploratory scan is useful, but cannot pass strict claim review.
+  if cfg.strict && cfg.expected.isNone && spec?.isNone && plan?.isNone then
+    findings := findings.push (issue target "CLAIM_UNCHECKED"
+      "Strict review needs an independent --expect or frozen --contract." (str root "type"))
   let mut quality := Json.null
   if let some p := plan? then
     let (issues, result) ← checked (Quality.review p idx raw graph cfg.expected spec?.isSome policy.isEmpty)
@@ -187,10 +235,13 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
     Json.mergeObj f <| Json.mkObj [("module", d.getObjValD "module"), ("line", d.getObjValD "line")]
   let report := Json.mergeObj raw <| Json.mkObj [
     ("schema", toJson 1), ("module", toJson mod), ("scopes", toJson (mod :: cfg.scopes.reverse)),
+    ("externalModules", Json.mkObj boundary.toList), ("leanVersion", toJson Lean.versionString),
+    ("allowedExternal", toJson allowedModules),
     ("statement", root.getObjValD "type"), ("line", root.getObjValD "line"),
     ("focus", toJson focus),
     ("expected", toJson cfg.expected), ("typeMatches", graph.getObjValD "typeMatches"),
     ("binders", root.getObjValD "binders"), ("conclusion", root.getObjValD "conclusion"),
+    ("probes", Json.arr observations),
     ("contract", toJson verdict), ("question", toJson ((spec?.map (·.question)).getD "")),
     ("strict", toJson cfg.strict), ("status", toJson status), ("summary", summary),
     ("findings", Json.arr enriched)]
@@ -200,6 +251,7 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
 
 def dispatch (args : List String) : IO UInt32 := do
   match args with
+  | ["--version"] => IO.println "lean-audit 0.2.0"; return 0
   | ["--help"] | ["-h"] => IO.println usage; return 0
   | "check" :: mod :: target :: rest =>
     checkTarget mod target (← checked <| options "check" rest)

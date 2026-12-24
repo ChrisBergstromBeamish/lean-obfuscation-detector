@@ -37,6 +37,119 @@ class DetectorTests(unittest.TestCase):
             return check(target, "--quality", p, *args, code=code) if code != 2 else invoke(
                 "check", "AuditCases", "AuditCases."+target, "--quality", p, *args, code=2)
 
+    def test_certificate_does_not_restrict_inputs(self):
+        expected = ("--expect", "AuditCases.requested")
+        r = check("carried", *expected, "--strict", code=1)
+        self.assertTrue(r["typeMatches"])
+        self.assertEqual(r["axioms"], [])
+        flags = [f for f in r["findings"] if f["severity"] != "info"]
+        self.assertEqual({f["code"] for f in flags}, {"PREDICATE_ALWAYS_TRUE"})
+        self.assertEqual({f["declaration"] for f in flags},
+                         {"AuditCases.allInputs", "AuditCases.gateAlias"})
+        for f in flags:
+            self.assertEqual(f["path"][0], r["target"])
+            self.assertEqual(f["path"][-1], f["declaration"])
+            self.assertNotIn(f["declaration"], r["typeReachable"])
+        self.assertIn("AuditCases.notUsed", r["inactive"])
+        self.assertEqual(check("carried", *expected)["status"], "REVIEW")
+        self.assertEqual(check("derived", *expected, "--strict")["status"], "NO_FLAGS")
+
+    def test_empty_and_reflexive(self):
+        r = check("emptyGuard")
+        self.assertIn("PREDICATE_ALWAYS_FALSE", signals(r))
+        self.assertIn("EMPTY_DOMAIN", signals(r))
+        self.assertIn("EMPTY_DOMAIN", signals(check("noMembers")))
+        self.assertIn("REFLEXIVE_PREDICATE", signals(check("assigned")))
+        self.assertEqual(signals(check("appliedTwice")), ["TRIVIAL_CONCLUSION"])
+        self.assertEqual(signals(check("legit")), [])
+
+    def test_strict_claim_required(self):
+        self.assertEqual(signals(check("derived", "--strict", code=1)), ["CLAIM_UNCHECKED"])
+        plan = ("--quality", "chain-review/example.json")
+        self.assertEqual(signals(check("derived", *plan, "--strict", code=1)), ["CLAIM_UNCHECKED"])
+        with TemporaryDirectory() as td:
+            p = Path(td) / "ok.json"
+            invoke("freeze", "AuditCases", "AuditCases.requested", p, "--as", "AuditCases.derived")
+            r = check("derived", "--contract", p, "--strict")
+            self.assertEqual(r["status"], "NO_FLAGS")
+
+    def test_boundary_uses_module_not_namespace(self):
+        lean = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) / "bin/lean"
+        with TemporaryDirectory() as td:
+            env = os.environ.copy()
+            env["LEAN_PATH"] = td + os.pathsep + env.get("LEAN_PATH", "")
+            for module, source in [
+                ("InitOther", "theorem Init.borrowed (n : Nat) : n ≤ n+1 := Nat.le_succ n\n"),
+                ("Top", "import InitOther\ndef wanted : Prop := ∀ n : Nat, n ≤ n+1\n"
+                        "theorem answer (n : Nat) : n ≤ n+1 := Init.borrowed n\n")]:
+                Path(td, module + ".lean").write_text(source, encoding="utf-8")
+                subprocess.run([lean, "-o", module + ".olean", module + ".lean"], cwd=td,
+                               capture_output=True, env=env, check=True, timeout=90)
+            args = ["check", "Top", "answer", "--json", "--strict", "--expect", "wanted"]
+            r = json.loads(invoke(*args, env=env, code=1))
+            self.assertEqual(r["externalModules"]["Init.borrowed"], "InitOther")
+            self.assertEqual(signals(r), ["UNREVIEWED_MODULE"])
+            self.assertEqual(r["findings"][0]["path"], ["answer", "Init.borrowed"])
+            inside = json.loads(invoke(*args, "--scope", "InitOther", env=env))
+            approved = json.loads(invoke(*args, "--allow-external", "InitOther", env=env))
+            self.assertEqual(approved["allowedExternal"], ["Init", "InitOther"])
+            self.assertIn("Init.borrowed", approved["external"])
+            self.assertIn("Init.borrowed", inside["active"])
+            self.assertEqual(inside["status"], "NO_FLAGS")
+
+    def test_conflicting_guards_and_truth(self):
+        for name in ("conflicting", "conflictReverse"):
+            self.assertIn("CONTRADICTORY_GUARDS", signals(check(name)))
+        self.assertEqual(signals(check("automatic")), ["TRIVIAL_CONCLUSION"])
+        self.assertNotIn("CONTRADICTORY_GUARDS", signals(check("legit")))
+
+    def test_contract_versions_and_probes(self):
+        self.assertEqual(invoke("--version").strip(), "lean-audit 0.2.0")
+        with TemporaryDirectory() as td:
+            p = Path(td) / "old.json"
+            args = ["freeze", "AuditCases", "AuditCases.requested", p, "--as", "AuditCases.derived"]
+            invoke(*args)
+            old = json.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual(old["schema"], 1)
+            self.assertNotIn("probes", old)
+            self.assertEqual(check("derived", "--contract", p, "--strict")["status"], "NO_FLAGS")
+            p.unlink()
+            for name in ("AuditCases.boosted", "AuditCases.requested", "missing"):
+                invoke(*args, "--probe", name, code=2)
+                self.assertFalse(p.exists())
+            opt = ["--probe", "AuditCases.cleanProbe"]
+            invoke(*args, *opt, *opt, code=2)
+            invoke(*args, *opt)
+            spec = json.loads(p.read_text(encoding="utf-8"))
+            self.assertEqual(spec["schema"], 2)
+            r = check("derived", "--contract", p, "--strict")
+            self.assertTrue(r["probes"][0]["observed"]["result"])
+            self.assertNotIn("AuditCases.cleanProbe", r["active"])
+            for broken in (dict(spec, schema=1), dict(spec, probes=[]), dict(spec, probes=spec["probes"]*2)):
+                p.write_text(json.dumps(broken), encoding="utf-8")
+                invoke("check", "AuditCases", "AuditCases.derived", "--contract", p, code=2)
+
+    def test_claim_only_dependency(self):
+        lean = Path(subprocess.check_output(["lean", "--print-prefix"], text=True).strip()) / "bin/lean"
+        with TemporaryDirectory() as td:
+            env = os.environ.copy()
+            env["LEAN_PATH"] = td + os.pathsep + env.get("LEAN_PATH", "")
+            for module, source in [
+                ("Rules", "abbrev Eligible (s : Nat) : Prop := s ≤ 1\n"),
+                ("Claims", "import Rules\ndef wanted : Prop := ∀ n : Nat, Eligible n → n ≤ 2\n"),
+                ("Submission", "import Claims\ntheorem answer (n : Nat) (h : n ≤ 1) : n ≤ 2 :=\n"
+                               "  Nat.le_trans h (Nat.le_succ 1)\n")]:
+                Path(td, module + ".lean").write_text(source, encoding="utf-8")
+                subprocess.run([lean, "-o", module + ".olean", module + ".lean"], cwd=td,
+                               capture_output=True, env=env, check=True, timeout=90)
+            args = ["check", "Submission", "answer", "--json", "--strict", "--expect", "wanted", "--scope", "Claims"]
+            r = json.loads(invoke(*args, env=env, code=1))
+            self.assertTrue(r["typeMatches"])
+            self.assertNotIn("Eligible", r["external"])
+            self.assertEqual(signals(r), ["UNREVIEWED_MODULE"])
+            self.assertIn(["wanted", "Eligible"], [f["path"] for f in r["findings"]])
+            self.assertEqual(json.loads(invoke(*args, "--scope", "Rules", env=env))["status"], "NO_FLAGS")
+
     def test_design_inventory(self):
         def audit(names):
             return self.quality("derived","--expect","AuditCases.requested",schema=2,
@@ -91,6 +204,8 @@ class DetectorTests(unittest.TestCase):
         r = self.quality("forwarded", "--expect", "AuditCases.requested", helpers=helpers)
         self.assertIn("SAME_STATEMENT_FORWARDING", signals(r))
         self.assertEqual(r["quality"]["elegance"], "REVIEW")
+        self.assertEqual(r["quality"]["repeatedStatements"],
+                         [["AuditCases.derived", "AuditCases.forwarded"]])
         r = self.quality("forwarded", "--expect", "AuditCases.requested", helpers=helpers, facades=["forwarded"])
         self.assertEqual(r["status"], "NO_FLAGS")
         self.assertEqual(self.quality("inactive")["quality"]["elegance"], "REVIEW")
@@ -205,6 +320,9 @@ class DetectorTests(unittest.TestCase):
             invoke("check", "AuditCases", *args, code=2)
         graph = json.loads(invoke("export", "AuditCases"))
         self.assertEqual(graph["schema"], 1)
+        declarations = {d["name"]: d for d in graph["declarations"]}
+        self.assertIn("AuditCases.factoryClaim", declarations["AuditCases.viaAxiom"]["axioms"])
+        self.assertEqual(declarations["AuditCases.derived"]["axioms"], [])
         self.assertIn("AuditCases.derived", {d["name"] for d in graph["declarations"]})
 
 
