@@ -1,5 +1,5 @@
 LEAN OBFUSCATION DETECTOR
-Technical guide and reviewer protocol | 0.3.0 candidate | 31 December 2026
+Technical guide and reviewer protocol | 0.3.0 | 31 December 2026
 https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector
 
 
@@ -33,9 +33,10 @@ particular definition or application.
 
 02   QUICK START
 
-Use the repository's lean-toolchain through elan. The tested pin is
-leanprover/lean4:v4.37.0-rc1. No Mathlib dependency is needed for these
-examples. Run the following from the repository root.
+Use the repository's lean-toolchain through elan. The pin is
+leanprover/lean4:v4.37.0-rc1. The tests also pass on v4.38.0-rc2. No
+Mathlib dependency is needed for these examples. Run the following from
+the repository root.
 
   lake build lean-audit AuditCases SemanticCases SemanticLaws
   lake exe lean-audit --version
@@ -524,10 +525,12 @@ Published explanations
   checked declarations and back from the displayed argument to its sources.
   Record every real use of a shared helper separately. Keep the first
   missing implication visible. Recheck downstream callers after a change.
-  For the physics handoff, T20 removes load-bearing prose, T21 checks
-  independent inventory coverage, T22 checks Lean chains and T23 checks
-  derivation correspondence. T24 contributes formal equivalence evidence.
-  This executable alone does not run those other acceptance protocols.
+
+  The name T24 comes from the physics project that uses this method. Its
+  specifications face five numbered tests. T20 removes load-bearing prose,
+  T21 checks coverage against an independent inventory, T22 checks the Lean
+  chains and T23 checks derivation correspondence. T24 contributes formal
+  equivalence evidence. This executable does not run the other four.
 
 
 11   REPRODUCTION AND REGRESSION TESTS
@@ -599,4 +602,4 @@ For implementation details see SemanticAudit.lean, SemanticLaws.lean,
 SemanticReview.lean, Extractor.lean, Audit.lean, Contract.lean, Quality.lean
 and Main.lean. SemanticClaims.lean supplies the worked requests.
 SemanticCases.lean supplies the proofs and mathematical counterexamples.
-The previous release notes document the earlier detector controls.
+RELEASE_NOTES.md describes this release and the earlier detector controls.

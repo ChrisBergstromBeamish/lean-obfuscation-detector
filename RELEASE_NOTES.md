@@ -1,3 +1,77 @@
+# Lean Obfuscation Detector 0.3.0
+
+31 December 2026 · [Project](https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector) · [0.2.0 notes](#lean-obfuscation-detector-020)
+
+**Two claims can both be true while one of them has quietly lost an input.** A proof that they are equivalent then says nothing about the loss. Version 0.3.0 adds a `semantic` command that compares the inputs and the answers themselves, one by one, before it accepts an expanded version of a problem.
+
+## The case that prompted the release
+
+A table has a row for every positive number n, and the row holds n + 1. We ask whether every row holds a value above n. A second table answers the same question but starts at 2.
+
+| Observation | Original table | Changed table |
+|---|---|---|
+| Allowed inputs | 1, 2, 3, … | 2, 3, 4, … |
+| Is every value above its input? | Yes | Yes |
+| Has a row for input 1? | Yes | **No** |
+
+Both answers are yes, so Lean proves that the two claims are equivalent (`SemanticCases.bothTrue`). We gave that proof to both versions, with the equivalence itself as the reviewed claim.
+
+| Audit | Observed verdict | Why |
+|---|---|---|
+| 0.2.0, strict `check` | `NO_FLAGS` | The proof does establish the stated equivalence |
+| 0.3.0, strict `check` | `NO_FLAGS` | Ordinary checks have not changed |
+| 0.3.0, `semantic` | `BLOCK`, `SEMANTIC_SHAPE` | An equivalence of finished claims is not accepted as a bridge |
+
+The bridge that `semantic` does accept cannot be proved for the changed table. `SemanticCases.removedInput` names input 1 as the difference, and `SemanticCases.cannotCertifyNarrow` proves that no certificate exists.
+
+## What the new command requires
+
+The reviewer writes a compact model of the problem, the expanded model and the question, then freezes two requests before seeing a solution. The command passes only if all of these hold.
+
+- Every allowed input and every input–output pair is preserved in both directions.
+- At least one input is allowed.
+- The question is proved for the expanded model.
+- The final theorem is a direct application of that exact certificate. A correct proof that bypasses it is blocked.
+- Both theorems pass strict review separately, including their axioms.
+
+```sh
+lake build lean-audit AuditCases SemanticCases SemanticLaws
+lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit
+lake exe lean-audit freeze SemanticClaims SemanticClaims.obligation bridge.json --as SemanticCases.certificate --scope SemanticAudit
+lake exe lean-audit semantic SemanticCases SemanticCases.answer question.json bridge.json --scope SemanticClaims --scope SemanticAudit
+```
+
+[SemanticCases.lean](SemanticCases.lean) also proves two other traps. Two tables can have the same set of answers with the answers swapped between inputs. Two tables can have identical rows while one admits an extra input that has no answer. [The technical guide](readme.txt) gives the mathematics, the failure codes and the review steps.
+
+## Attempts to get past it
+
+| Attempt | Result |
+|---|---|
+| A submission ships its own weakened `SemanticAudit` module | `BLOCK`, `DEFINITION_CHANGED` |
+| The certificate is proved with `native_decide` | `BLOCK`, `CUSTOM_AXIOM` |
+| The certificate rests on an imported axiom or on `sorry` | `BLOCK`, `CUSTOM_AXIOM` or `SORRY` |
+| The answer gains an extra hypothesis | `BLOCK`, `SEMANTIC_QUESTION` |
+| The answer uses a different proof of the same certificate | `BLOCK`, `SEMANTIC_LINK` |
+| The question ignores its model through a helper definition | **`NO_FLAGS`** |
+| The "expansion" is a second name for the compact model | **`NO_FLAGS`** |
+
+The last two get through. Both are written into the frozen request, so the reviewer has to catch them before freezing it. If both models omit the same case, the command cannot see that either.
+
+## Test results
+
+| Run | Observed result |
+|---|---|
+| 0.3.0, Lean 4.37.0-rc1 | All 19 detector tests, 13 semantic tests and 38 `prose-review` tests passed. Both demonstration programs produced the expected outcomes. |
+| 0.3.0, Lean 4.38.0-rc2 | All 19 detector tests and 13 semantic tests passed. Both demonstration programs produced the expected outcomes. |
+
+The example certificate uses no axioms. The final answer uses `propext` and `Quot.sound`. These examples were chosen to exercise specific behaviors and cannot estimate a detection rate on unseen proofs.
+
+## Upgrade
+
+- `check`, `freeze`, `export`, `--strict` and `--quality` behave as they did in 0.2.0. A contract frozen by 0.2.0 still works.
+- `semantic` is optional. It always runs in strict mode and accepts one form of final proof. Other valid proofs may need a short adapter.
+- Use the same Lean version for the detector and the project, and isolate unfamiliar builds. The detector does not sandbox them.
+
 # Lean Obfuscation Detector 0.2.0
 
 24 December 2026 · Local release candidate · [Project](https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector) · [Public comparison revision](https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector/tree/2e3da3a3e739e72071219f49cb0829fb7aa2755f)
