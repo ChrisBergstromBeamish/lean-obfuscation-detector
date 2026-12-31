@@ -104,28 +104,46 @@ class DetectorTests(unittest.TestCase):
         self.assertNotIn("CONTRADICTORY_GUARDS", signals(check("legit")))
 
     def test_contract_versions_and_probes(self):
-        self.assertEqual(invoke("--version").strip(), "lean-audit 0.3.0")
+        self.assertEqual(invoke("--version").strip(), "lean-audit 0.4.0")
         with TemporaryDirectory() as td:
             p = Path(td) / "old.json"
             args = ["freeze", "AuditCases", "AuditCases.requested", p, "--as", "AuditCases.derived"]
             invoke(*args)
             old = json.loads(p.read_text(encoding="utf-8"))
-            self.assertEqual(old["schema"], 1)
-            self.assertNotIn("probes", old)
+            self.assertEqual(old["schema"], 3)
+            self.assertEqual(old["probes"], [])
+            for lock in old["definitions"]:
+                self.assertRegex(lock["typeHash"], "^sha256:[0-9a-f]{64}$")
             self.assertEqual(check("derived", "--contract", p, "--strict")["status"], "NO_FLAGS")
+            # The same contract as 0.3.0 wrote it, with 32-bit hashes.
+            rows = {d["name"]: d for d in json.loads(invoke("export", "AuditCases"))["declarations"]}
+            weak = {k: v for k, v in old.items() if k != "probes"}
+            weak["schema"] = 1
+            weak["statementHash"] = rows["AuditCases.requested"]["valueHash"]
+            weak["definitions"] = [dict(d, typeHash=rows[d["name"]]["typeHash"], valueHash=
+                                        d["valueHash"] and rows[d["name"]]["valueHash"])
+                                   for d in old["definitions"]]
+            p.write_text(json.dumps(weak), encoding="utf-8")
+            r = check("derived", "--contract", p)
+            self.assertEqual((r["status"], r["contract"], signals(r)),
+                             ("REVIEW", "matched", ["WEAK_FINGERPRINT"]))
+            self.assertEqual(check("derived", "--contract", p, "--strict", code=1)["status"], "BLOCK")
+            p.write_text(json.dumps(dict(weak, schema=3, probes=[])), encoding="utf-8")
+            invoke("check", "AuditCases", "AuditCases.derived", "--contract", p, code=2)
             p.unlink()
             for name in ("AuditCases.boosted", "AuditCases.requested", "missing"):
                 invoke(*args, "--probe", name, code=2)
                 self.assertFalse(p.exists())
             opt = ["--probe", "AuditCases.cleanProbe"]
             invoke(*args, *opt, *opt, code=2)
-            invoke(*args, *opt)
+            self.assertIn("AuditCases.cleanProbe is true", invoke(*args, *opt))
             spec = json.loads(p.read_text(encoding="utf-8"))
-            self.assertEqual(spec["schema"], 2)
+            self.assertEqual(spec["schema"], 3)
             r = check("derived", "--contract", p, "--strict")
             self.assertTrue(r["probes"][0]["observed"]["result"])
             self.assertNotIn("AuditCases.cleanProbe", r["active"])
-            for broken in (dict(spec, schema=1), dict(spec, probes=[]), dict(spec, probes=spec["probes"]*2)):
+            for broken in (dict(spec, schema=1), dict(spec, schema=2, probes=[]), dict(spec, schema=4),
+                           dict(spec, probes=spec["probes"]*2)):
                 p.write_text(json.dumps(broken), encoding="utf-8")
                 invoke("check", "AuditCases", "AuditCases.derived", "--contract", p, code=2)
 

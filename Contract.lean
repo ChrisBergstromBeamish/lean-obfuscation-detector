@@ -65,16 +65,26 @@ structure Spec where
 def sorted (xs : Array String) :=
   (Std.HashSet.ofArray xs).toArray.qsort (· < ·)
 
-private def lockDecl (d : Json) : Lock :=
-  let proof := str d "kind" == "theorem"
+/-- Schema 3 locks SHA-256 digests. Schemas 1 and 2 hold Lean's 32-bit
+    expression hashes, which do not resist a deliberate collision. -/
+def strong (schema : Nat) : Bool := schema >= 3
+
+private def print (d : Json) (part : String) (strong : Bool) : String :=
+  str d (part ++ if strong then "Digest" else "Hash")
+
+private def lockDecl (d : Json) (strong : Bool) : Lock :=
+  -- Lean accepts any proof of a statement in place of another.
+  let proof := str d "kind" == "theorem" ||
+    (strong && (d.getObjValAs? Bool "isProof").toOption.getD false)
   { name := str d "name", module := str d "module", kind := str d "kind"
-    type := str d "type", typeHash := str d "typeHash"
-    valueHash := if proof then "" else str d "valueHash"
+    type := str d "type", typeHash := print d "type" strong
+    valueHash := if proof then "" else print d "value" strong
     preview := str d "value"
     references := sorted (strings d "typeDeps" ++ strings d "fields" ++
       strings d "ctors" ++ (if proof then #[] else strings d "valueDeps")) }
 
-def freeze (idx : Index) (source target question : String) : Except String Spec := do
+def freeze (idx : Index) (source target question : String) (strong : Bool := true) :
+    Except String Spec := do
   let some root := idx[source]? | throw s!"declaration {source} not found in scope"
   let isSpec := str root "expectedType" != ""
   if !isSpec && str root "kind" != "theorem" then
@@ -89,36 +99,44 @@ def freeze (idx : Index) (source target question : String) : Except String Spec 
     let n := queue[i]!
     i := i + 1
     let some d := idx[n]? | boundary := boundary.push n; continue
-    let lock := lockDecl d
+    let lock := lockDecl d strong
     defs := defs.push lock
     for dep in lock.references do
       if seen.contains dep then continue
       seen := seen.insert dep
       queue := queue.push dep
+  let statementHash := print root (if isSpec then "value" else "type") strong
+  if statementHash.isEmpty then throw s!"no fingerprint for {source}"
   return {
-    schema := 1, question, source, target
+    schema := if strong then 3 else 1, question, source, target
     statement := str root (if isSpec then "expectedType" else "type")
-    statementHash := str root (if isSpec then "valueHash" else "typeHash")
+    statementHash
     definitions := defs.qsort (·.name < ·.name)
     boundary := sorted boundary
     required := #[], forbidden := #[] }
 
-def probe (idx : Index) (name : String) : Except String Probe := do
+def probe (idx : Index) (name : String) (strong : Bool := true) : Except String Probe := do
   let some d := idx[name]? | throw s!"Probe {name} is outside scope or missing."
   let .ok result := d.getObjValAs? Bool "probeResult" |
     throw s!"Probe {name} must be a closed Bool definition that reduces to true or false."
   return { name, module := str d "module", expression := str d "value",
-           expressionHash := str d "valueHash", result }
+           expressionHash := print d "value" strong, result }
 
 def parse (j : Json) : Except String Spec := do
   let version ← j.getObjValAs? Nat "schema"
   let input := if version == 1 && !(← j.getObj?).contains "probes" then
     Json.mergeObj j (Json.mkObj [("probes", Json.arr #[])]) else j
   let spec : Spec ← fromJson? input
-  if (version != 1 && version != 2) || (version == 1) != spec.probes.isEmpty ||
+  if !(version == 3 || (version == 1 && spec.probes.isEmpty) ||
+        (version == 2 && !spec.probes.isEmpty)) ||
       spec.target.isEmpty || spec.statement.isEmpty ||
       spec.statementHash.isEmpty || spec.source.isEmpty then
     throw "invalid contract or unsupported schema"
+  -- A weak hash must not pass for a strong one under a new schema number.
+  if strong version && (#[spec.statementHash] ++ spec.definitions.map (·.typeHash) ++
+      (spec.definitions.map (·.valueHash)).filter (!·.isEmpty) ++
+      spec.probes.map (·.expressionHash)).any (!·.startsWith "sha256:") then
+    throw "schema 3 needs a SHA-256 fingerprint for every entry"
   if (sorted (spec.probes.map (·.name))).size != spec.probes.size then
     throw "duplicate probe name"
   for p in spec.probes do
@@ -153,11 +171,12 @@ def tracePath (report : Json) (name : String) : Array String := Id.run do
 
 def check (idx : Index) (report : Json) (spec : Spec) : Except String (Array Json) := do
   let target := str report "target"
-  let now ← freeze idx target target ""
+  let strong := strong spec.schema
+  let now ← freeze idx target target "" strong
   let mut found := #[]
   -- Probe observations are independent evidence, not dependency edges.
   for p in spec.probes do
-    match probe idx p.name with
+    match probe idx p.name strong with
     | .error reason =>
       found := found.push (issue target "PROBE_UNAVAILABLE" reason p.name)
     | .ok actual =>

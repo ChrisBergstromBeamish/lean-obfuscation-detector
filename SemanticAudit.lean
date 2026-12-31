@@ -80,9 +80,12 @@ theorem Same.equal (h : Same a b) : a = b := by
       rfl
 
 /-- Operational certificate. The nonempty-domain safeguard is separate
-    from Same, which also applies to empty models. -/
+    from Same, which also applies to empty models. The question must be able
+    to fail. An objective that ignores its model has one answer for all
+    models, so it cannot have both this counterexample and the result. -/
 structure Certified (compact expanded : Model I O) (objective : Model I O → Prop) : Prop where
   inhabited : ∃ i, compact.domain i
+  refutable : ∃ m : Model I O, ¬ objective m
   same : Same compact expanded
   result : objective expanded
 
@@ -90,7 +93,7 @@ structure Certified (compact expanded : Model I O) (objective : Model I O → Pr
     original question. The auditor inspects this exact application. -/
 theorem recover {objective : Model I O → Prop} (h : Certified a b objective) :
     objective a := by
-  obtain ⟨_, equivalence, expandedProof⟩ := h
+  obtain ⟨_, _, equivalence, expandedProof⟩ := h
   exact equivalence.equal.symm ▸ expandedProof
 
 end SemanticAudit

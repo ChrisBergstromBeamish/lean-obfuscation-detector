@@ -1,5 +1,5 @@
 LEAN OBFUSCATION DETECTOR
-Technical guide and reviewer protocol | 0.3.0 | 31 December 2026
+Technical guide and reviewer protocol | 0.4.0 | 31 December 2026
 https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector
 
 
@@ -51,10 +51,13 @@ For T24, run these commands in a clean working directory at the repository
 root. Use new contract filenames on subsequent independent reviews. Freeze
 refuses to overwrite a file.
 
-  lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit
+  lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit --probe SemanticClaims.admitsOne --probe SemanticClaims.admitsZero
   lake exe lean-audit freeze SemanticClaims SemanticClaims.obligation bridge.json --as SemanticCases.certificate --scope SemanticAudit
   lake exe lean-audit semantic SemanticCases SemanticCases.answer question.json bridge.json --scope SemanticClaims --scope SemanticAudit
   lake exe lean-audit semantic SemanticCases SemanticCases.answer question.json bridge.json --scope SemanticClaims --scope SemanticAudit --json
+
+Freeze prints the value of each boundary test. Input 1 is admitted and input
+0 is not. Compare these with the original question before going on.
 
 The example should report NO_FLAGS, binding BOUND, both source matches true,
 both contracts matched and both kernel comparisons true. Exit 0 means this
@@ -192,11 +195,12 @@ properties of the whole relation. The two frozen requests have these shapes.
   def question   : Prop := objective compact
   def obligation : Prop := Certified compact expanded objective
 
-Certified C E P requires three things.
+Certified C E P requires four things.
 
   1. An actual existence proof that D_C is inhabited.
-  2. Same C E, covering every input and every observable pair.
-  3. A proof of P E, the requested objective applied to the expansion.
+  2. A proof that P fails for at least one model.
+  3. Same C E, covering every input and every observable pair.
+  4. A proof of P E, the requested objective applied to the expansion.
 
 The first condition prevents an empty domain from passing this operational
 gate vacuously. It is an obligation on the submitter. A legitimately empty
@@ -204,6 +208,14 @@ domain can still satisfy Same. Treat that case under a separate reviewed
 theorem and the standard check command. Nonempty admission alone says
 nothing about the existence of an output for every input. Put totality in
 P when it is required.
+
+The second condition rejects a question that has nothing to do with the
+model. Such a question has one answer for all models. If P E holds, then P
+holds for every model and no counterexample exists. The spelling of P makes
+no difference. SemanticAudit.constant_rejected proves this in general and
+SemanticCases.cannotCertifyInNameOnly shows it for a question that hands its
+model to a helper which drops it. The failing model can be very simple. The
+example uses one that admits every input and answers none.
 
 Same.equal uses function and propositional extensionality to obtain equality
 of the models. Proof irrelevance identifies the two proofs of support.
@@ -236,11 +248,28 @@ one-way inclusion or a different final application cannot serve as the
 requested certificate. The ordinary typeMatches field keeps its original
 meaning of kernel definitional equality.
 
-The binding check rejects an objective whose outer binder is syntactically
-unused. An occurrence alone cannot establish meaningful dependence. A
-reviewer must still reject an irrelevant lossless toy model, an objective
-that ignores its argument through a helper, or definitions that both omit
-the same case. A separate model name cannot establish independence.
+The binding check also rejects an objective whose outer binder is unused,
+and two models that Lean finds equal by definition. This catches a second
+name, a copied body and a rebuilt structure. It also blocks an expansion
+that Lean can evaluate to the compact model. Use check for those. The
+comparison has a fixed limit on effort. If it runs out, the report says so
+under binding.expansion and notChecked.
+
+A copy can still be padded or hidden so that Lean does not see the equality.
+No program can rule this out. A certified pair is always equal, whether the
+expansion adds something or not. The report asks the reviewer to judge it
+and says when the expansion is built from the compact model itself.
+
+A project may carry its own copy of SemanticAudit.lean. The command compares
+every declaration in it with this release, apart from the proofs. An older
+or edited file gives SEMANTIC_LIBRARY.
+
+A reviewer must still reject an irrelevant toy model, a question that
+depends on the model without asking what was meant, and models that both
+omit the same case. No program can settle these, because the original
+question exists only outside Lean. Boundary tests help with the last one.
+Take the inputs from the original question, freeze them with --probe and
+read the printed values.
 
 For a chain C0, C1, ..., Cn, give each claimed equivalence its own reviewed
 comparison. Use Same.trans to compose adjacent results. A single endpoint
@@ -266,6 +295,8 @@ target for a separate design review, quality policy or detailed focus.
   missingScope              any of these declarations absent from scope
   questionSourceMatched     original compact definition matches its lock
   bridgeSourceMatched       original bridge definition matches its lock
+  binding.expansion         not equal by definition, or undecided
+  notChecked                what this report leaves to the reviewer
   answer                    complete strict report for the final theorem
   certificate               complete strict report for the bridge theorem
 
@@ -274,8 +305,9 @@ shape. A custom axiom still blocks it. A positive command result requires
 the entire set of checks to agree.
 
   SEMANTIC_SHAPE         expected a direct Certified application
+  SEMANTIC_LIBRARY       another version of SemanticAudit.lean is loaded
   SEMANTIC_BINDING       missing named, closed model or objective definition
-  SEMANTIC_IDENTITY      compact and expanded are the same declaration
+  SEMANTIC_IDENTITY      compact and expanded are the same by definition
   SEMANTIC_OBJECTIVE     unsupported or ignored model argument
   SEMANTIC_QUESTION      question or result differs from objective compact
   SEMANTIC_CERTIFICATE   certificate has a different statement
@@ -339,9 +371,9 @@ same scope for subsequent checks. Never regenerate it to clear a failure.
 A baseline copied from the submission can preserve the very mistake you
 are trying to detect.
 
-The contract compares printed statements, Lean expression fingerprints,
+The contract compares printed statements, SHA-256 expression fingerprints,
 local definitions and constructor signatures under the statement, and
-names at the scope boundary. Helper proof bodies can change. The optional
+names at the scope boundary. Proofs of helper theorems can change. The optional
 reviewer policy lives in two arrays in the contract. For example
 
   "required": ["AuditCases.liftSignal"],
@@ -414,11 +446,28 @@ shortest concrete path. Try a boundary case or remove the disputed input
 in a disposable copy and rebuild. Record exactly what failed or survived.
 The executable does not edit proofs or invent counterexamples.
 
-Fingerprints are 32-bit Lean expression hashes. Collisions and harmless
-syntax changes are possible. Use --expect alongside reviewed definitions,
-a pinned revision and a protected contract. The audit reads compiled
-artifacts and trusts the build. It cannot infer intent or decide whether
-a formalization captures the real-world question.
+Contracts lock SHA-256 fingerprints of whole expressions. They ignore the
+names of bound variables. The contract also compares the printed text, so a
+new notation or a renamed bound variable can block an honest submission.
+Read both versions before deciding.
+
+Contracts written before 0.4.0 hold 32-bit hashes. Two different definitions
+with one such hash can be found together in seconds, and one that matches a
+fixed definition takes about four billion tries. These contracts raise
+WEAK_FINGERPRINT, which blocks strict review.
+
+Two different Lean names can print alike. Reports and contracts then add a
+fingerprint in square brackets to the name that would not read back as
+itself. Names made by macros carry one as well.
+
+The kernel comparisons have no time limit. A claim that is slow to compute
+can keep the program running. Stop it and state the claim in another form.
+A stopped run is no result.
+
+Use --expect alongside reviewed definitions, a pinned revision and a
+protected contract. The audit reads compiled artifacts and trusts the build.
+It cannot infer intent or decide whether a formalization captures the
+real-world question.
 
 
 10   HOW THE OTHER CHECKS WORK
@@ -452,9 +501,12 @@ Boundary probes
   Use definitions that reduce to true or false by kernel computation.
   The probe's expression and result are compared independently. A changed
   test, changed observed value or unavailable test can block acceptance.
+  A probe locks its own expression and result, and not the helpers it
+  calls. The statement's own definitions are locked separately.
   See domain_control.py for two versions of the same imported predicate.
 
-  Schema 1 is used without probes. Schema 2 includes probes. Probes are
+  Contracts are written in schema 3. Schemas 1 and 2 are older and hold
+  32-bit hashes. Freeze the reviewed source again to replace them. Probes are
   diagnostic witnesses, separate from proof dependencies. The release
   tests include definition drift, missing imports, a lost boundary input,
   a newly admitted input and an edited test. Matching a finite set of
@@ -541,6 +593,7 @@ library for the following tests.
   lake build lean-audit AuditCases SemanticCases SemanticLaws
   lake env lean CheckSemantic.lean
   lake env python test_semantic.py -v
+  lake env python test_fingerprint.py -v
   lake env python test_cli.py -v
   lake env python domain_control.py
   lake env python release_examples.py
@@ -550,6 +603,12 @@ The axiom commands identify the trust assumptions of each listed proof.
 The example certificate is axiom-free. The example final answer and recover
 use propext and Quot.sound. The optional classical no-difference converse
 also uses Classical.choice. It is separate from recover.
+
+test_fingerprint.py compares the SHA-256 code with Python's hashlib. It also
+builds two rules that print alike and share a 32-bit hash. One admits the
+input that refutes the claim and the other drops it. The check must block.
+A second pair keeps the reviewed rule in place under a name that prints the
+same, while the proof uses another rule from outside the scope.
 
 test_semantic.py constructs disposable negative controls. These include a
 proof from an external axiom and a placeholder. Neither belongs to the
@@ -599,7 +658,8 @@ definitions and trusted build. Keep all three distinct when reporting an
 audit publicly.
 
 For implementation details see SemanticAudit.lean, SemanticLaws.lean,
-SemanticReview.lean, Extractor.lean, Audit.lean, Contract.lean, Quality.lean
-and Main.lean. SemanticClaims.lean supplies the worked requests.
-SemanticCases.lean supplies the proofs and mathematical counterexamples.
+SemanticReview.lean, Fingerprint.lean, Extractor.lean, Audit.lean,
+Contract.lean, Quality.lean and Main.lean. SemanticClaims.lean supplies the
+worked requests. SemanticCases.lean supplies the proofs and mathematical
+counterexamples.
 RELEASE_NOTES.md describes this release and the earlier detector controls.

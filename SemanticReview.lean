@@ -1,12 +1,13 @@
 import Lean
 import SemanticAudit
+import Fingerprint
 
 /-!
 Check the binding between two independently frozen statements. This checks
 the compiled expression, not printed types and not equality of proof terms
 by proof irrelevance. Ordinary strict review still runs on each target.
 -/
-open Lean
+open Lean Meta
 
 namespace SemanticReview
 
@@ -16,10 +17,38 @@ structure Request where
   certificate : String
   obligation : String
 
-private def lookup (env : Environment) (name : String) : IO ConstantInfo := do
+open Fingerprint (nameText)
+
+/-- One fingerprint for the whole module SemanticAudit, which a project may
+    carry as its own copy. Every declaration counts, except the proofs of
+    theorems. The strict reports check the axioms behind those. -/
+private def library (env : Environment) : BaseIO String := do
+  let some i := env.getModuleIdx? `SemanticAudit | return "missing"
+  let cache ← IO.mkRef {}
+  let mut all := ""
+  for ci in env.header.moduleData[i]!.constants.qsort (fun a b => Name.lt a.name b.name) do
+    let kind := match ci with
+      | .inductInfo d => s!"inductive {d.numParams} {d.ctors.map nameText}"
+      | .ctorInfo _ => "constructor"
+      | .thmInfo _ => "theorem"
+      | .defnInfo _ => "definition"
+      | _ => "other"
+    let value ← match ci, ci.value? (allowOpaque := true) with
+      | .thmInfo _, _ | _, none => pure ""
+      | _, some v => Fingerprint.expr cache v ci.levelParams
+    all := all ++ s!"{nameText ci.name} {kind} {← Fingerprint.expr cache ci.type ci.levelParams} {value}\n"
+  return Fingerprint.hex (Fingerprint.sha256 all.toUTF8)
+
+open Elab Term in
+/-- The same fingerprint for the file that this program was built with. -/
+elab "own_library%" : term => do return toExpr (← library (← getEnv))
+
+private def ownLibrary : String := own_library%
+
+private def lookup (env : Environment) (name : String) : MetaM ConstantInfo := do
   let some n := Syntax.decodeNameLit ("`" ++ name) |
-    throw <| IO.userError s!"invalid declaration name {name}"
-  let some ci := env.find? n | throw <| IO.userError s!"unknown declaration {name}"
+    throwError "invalid declaration name {name}"
+  let some ci := env.find? n | throwError "unknown declaration {name}"
   return ci
 
 private def problem (code : String) (message : String) : Json :=
@@ -28,19 +57,31 @@ private def problem (code : String) (message : String) : Json :=
 private def sameExpr (a b : Expr) : Bool :=
   a.consumeMData == b.consumeMData
 
+/-- Unfold both models and compare them. A second name, a copy of the body or
+    a rebuilt structure is the same model. Stop after a fixed effort. -/
+private def compareModels (a b : Expr) : MetaM String :=
+  tryCatchRuntimeEx
+    (withCurrHeartbeats <| withTheReader Core.Context ({ · with maxHeartbeats := 200000000 }) <|
+      withTransparency .all do return if ← isDefEq a b then "same" else "not equal by definition")
+    fun _ => return "undecided"
+
 /-- A deliberately narrow grammar. Require closed named models, a named objective,
     and a final proof using exactly recover applied to the reviewed certificate. -/
-def inspect (env : Environment) (r : Request) : IO Json := do
+def inspect (r : Request) : MetaM Json := do
+  let env ← getEnv
   let q ← lookup env r.question
   let a ← lookup env r.answer
   let b ← lookup env r.obligation
   let c ← lookup env r.certificate
-  let some raw := b.value? | throw <| IO.userError "missing bridge definition"
-  let some question := q.value? | throw <| IO.userError "missing question definition"
-  let some proof := a.value? (allowOpaque := true) | throw <| IO.userError "missing answer proof"
+  let some raw := b.value? | throwError "missing bridge definition"
+  let some question := q.value? | throwError "missing question definition"
+  let some proof := a.value? (allowOpaque := true) | throwError "missing answer proof"
   let prop := raw.consumeMData
   unless prop.isAppOfArity ``SemanticAudit.Certified 5 do
     return problem "SEMANTIC_SHAPE" "The frozen bridge must have the form Certified compact expanded objective."
+  unless (← library env) == ownLibrary do
+    return problem "SEMANTIC_LIBRARY"
+      "This project has another version of SemanticAudit.lean. Copy in the file of this release and freeze again."
   let args := prop.getAppArgs
   let left := args[2]!.consumeMData
   let right := args[3]!.consumeMData
@@ -53,9 +94,13 @@ def inspect (env : Environment) (r : Request) : IO Json := do
       return problem "SEMANTIC_BINDING" "Use named closed definitions for both models and the objective."
     let some (.defnInfo _) := env.find? n |
       return problem "SEMANTIC_BINDING" "A model or the objective is not a transparent definition."
-    required := required.push n.toString
+    required := required.push (nameText n)
   if left == right then
     return problem "SEMANTIC_IDENTITY" "Both model names are identical. Supply the separate expansion."
+  let expansion ← compareModels left right
+  if expansion == "same" then
+    return problem "SEMANTIC_IDENTITY"
+      "Lean finds the two models equal by definition. Use check."
   let some (.defnInfo goal) := env.find? objective.constName! |
     return problem "SEMANTIC_OBJECTIVE" "Expected a definition of the objective."
   let .lam _ _ body _ := goal.value.consumeMData |
@@ -77,8 +122,9 @@ def inspect (env : Environment) (r : Request) : IO Json := do
          (List.range 5).all (fun i => sameExpr args[i]! applied[i]!) do
     return problem "SEMANTIC_LINK" "The recovery term calls a different certificate or changes its arguments."
   return Json.mkObj [
-    ("code", toJson "BOUND"), ("compact", toJson left.constName!.toString),
-    ("expanded", toJson right.constName!.toString), ("objective", toJson objective.constName!.toString),
+    ("code", toJson "BOUND"), ("compact", toJson (nameText left.constName!)),
+    ("expanded", toJson (nameText right.constName!)), ("expansion", toJson expansion),
+    ("objective", toJson (nameText objective.constName!)),
     ("certificate", toJson r.certificate), ("answer", toJson r.answer),
     ("requiredScope", toJson required)]
 
