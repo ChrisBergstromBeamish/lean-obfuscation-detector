@@ -19,6 +19,11 @@ def expanded : Model Nat Nat :=
 def objective (m : Model Nat Nat) : Prop :=
   ∀ n, m.domain n → ∃ y, m.graph n y ∧ n < y
 
+/- Boundary inputs, taken from the original question. Freeze shows their
+   values. If both models lost input 1, the first would read false. -/
+def admitsOne : Bool := @decide (compact.domain 1) (inferInstanceAs (Decidable (0 < 1)))
+def admitsZero : Bool := @decide (compact.domain 0) (inferInstanceAs (Decidable (0 < 0)))
+
 def question : Prop := objective compact
 def obligation : Prop := Certified compact expanded objective
 

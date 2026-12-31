@@ -1,3 +1,73 @@
+# Lean Obfuscation Detector 0.4.0
+
+31 December 2026 · [Project](https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector) · [0.3.0 notes](#lean-obfuscation-detector-030)
+
+**A reviewed definition could be swapped without a flag in 0.3.0 and earlier. Upgrade, and freeze every contract again.** We found two ways to do it while closing the gaps listed in the 0.3.0 notes. Version 0.4.0 blocks both. It also blocks both listed tricks as they were written, and it says openly what it leaves to the reviewer.
+
+## Two ways to swap a definition
+
+In both cases a rule decides which numbers are allowed, and the claim is about every allowed number. The reviewed claim is false. The submission proves it for a stricter rule. We checked it with `--strict`, `--expect` and a contract frozen from the reviewed rule.
+
+| Swap | Why 0.3.0 missed it | 0.3.0 | 0.4.0 |
+|---|---|---|---|
+| A hidden setting is 190205 in place of 116525 | Both rules print the same text and have the same 32-bit hash | **`NO_FLAGS`** | `BLOCK`, `DEFINITION_CHANGED` |
+| The reviewed rule stays in place under a name that prints the same, and the proof uses another rule from outside the scope | Names were compared as printed text | **`NO_FLAGS`** | `BLOCK`, `DEFINITION_MISSING` |
+
+**The hash.** A plain search found the two numbers in seconds. Matching a definition that someone else has already fixed takes about four billion tries by the same method. That is within reach of an ordinary computer. Contracts now hold SHA-256 fingerprints.
+
+**The name.** This affects names written with `« »`, private helpers in a module whose file name needs those marks, and helpers defined by a macro. We found no way to do it to a plain name such as `Rules.Eligible`. Two different names now always have two different texts in contracts and reports.
+
+`test_fingerprint.py` builds both swaps, proves in Lean that the reviewed claim is false, and requires the block.
+
+## The two tricks from the 0.3.0 notes
+
+| Attempt | 0.3.0 | 0.4.0 |
+|---|---|---|
+| The question ignores its model through a helper definition | `NO_FLAGS` | No certificate exists |
+| The "expansion" is a second name for the compact model | `NO_FLAGS` | `BLOCK`, `SEMANTIC_IDENTITY` |
+| The same second name, padded or hidden so that Lean cannot see it | `NO_FLAGS` | `NO_FLAGS`, with an open question in the report |
+
+**A question must be able to fail.** The certificate now includes a model for which the question is false. A question that ignores its model has one answer for all models, so it cannot have both that counterexample and a proof. `SemanticAudit.constant_rejected` proves this for every spelling of such a question.
+
+**An expansion that Lean finds equal to the original is refused.** This catches a second name, a copied body and a rebuilt structure. It cannot catch every copy, because a certified pair is always equal. Every report therefore asks the reviewer whether the expansion adds anything, and says when it is built from the original model itself. No false answer gets through this way.
+
+**A project must carry the current `SemanticAudit.lean`.** The program compares the loaded file with its own. An older or edited copy gives `SEMANTIC_LIBRARY`.
+
+## What still needs a reviewer
+
+No program can settle the first two, because the original question exists only outside Lean. Every `semantic` report now ends by listing them.
+
+- **Does the Lean question ask what was meant?** A question can depend on its model and still be the wrong question.
+- **Is a case missing from both models?** Then the models agree and the command sees no difference.
+- **Does the expansion add anything?** Lean cannot tell a faithful expansion from a disguised copy.
+
+Boundary tests help with the second. Take an input from the original question, name it with `--probe`, and `freeze` prints whether the model admits it.
+
+```sh
+lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit --probe SemanticClaims.admitsOne --probe SemanticClaims.admitsZero
+```
+
+## Test results
+
+| Run | Observed result |
+|---|---|
+| 0.4.0, Lean 4.37.0-rc1 | All 19 detector tests, 18 semantic tests, 6 fingerprint tests and 38 `prose-review` tests passed. Both demonstration programs produced the expected outcomes. |
+| 0.4.0, Lean 4.38.0-rc2 | The same tests passed. Both demonstration programs produced the expected outcomes. |
+
+A reviewer that took no part in the work, a separate Claude agent, attacked two drafts of this release. It found the name swap, the missing check of `SemanticAudit.lean` and a gap in the first version of that check. All three are fixed, and the tests include them.
+
+The example certificate and `constant_rejected` use no axioms. The final answer uses `propext` and `Quot.sound`. These examples were chosen to exercise specific behaviors and cannot estimate a detection rate on unseen proofs.
+
+## Upgrade
+
+- **Freeze every contract again from the reviewed source.** An older contract still runs, but it raises `WEAK_FINGERPRINT`. That gives `REVIEW`, or `BLOCK` with `--strict`. The `semantic` command refuses it.
+- **Add one proof to each 0.3.0 certificate.** The new field is `refutable : ∃ m, ¬ objective m`. [SemanticCases.lean](SemanticCases.lean) has a short example.
+- `check`, `export` and `--quality` otherwise behave as they did in 0.3.0.
+- **Replace `SemanticAudit.lean`** in any project that carries its own copy.
+- A changed proof of an instance no longer blocks a contract. Printed text is still compared, so a new notation or a renamed bound variable can block an honest submission.
+- The program has no time limit. A claim that is slow to compute can keep it running, as in 0.3.0. A stopped run is no result.
+- Use the same Lean version for the detector and the project, and isolate unfamiliar builds. The detector does not sandbox them.
+
 # Lean Obfuscation Detector 0.3.0
 
 31 December 2026 · [Project](https://github.com/ChrisBergstromBeamish/lean-obfuscation-detector) · [0.2.0 notes](#lean-obfuscation-detector-020)

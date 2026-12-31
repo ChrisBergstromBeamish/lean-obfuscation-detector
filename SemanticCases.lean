@@ -28,8 +28,18 @@ theorem expandedAnswer : objective expanded := by
   subst n
   exact ⟨k + 2, ⟨k, rfl, rfl⟩, Nat.lt_succ_self _⟩
 
+/-- Every input is allowed and none has an answer. -/
+def silent : Model Nat Nat where
+  domain _ := True
+  graph _ _ := False
+  supported _ _ h := h.elim
+
+/-- The question can fail, so its answer depends on the model. -/
+theorem silentFails : ∃ m : Model Nat Nat, ¬ objective m :=
+  ⟨silent, fun h => (h 0 True.intro).elim fun _ row => row.1⟩
+
 theorem certificate : Certified compact expanded objective :=
-  ⟨⟨1, Nat.zero_lt_succ 0⟩, ⟨preserveDomain, preserveRow⟩, expandedAnswer⟩
+  ⟨⟨1, Nat.zero_lt_succ 0⟩, silentFails, ⟨preserveDomain, preserveRow⟩, expandedAnswer⟩
 
 theorem answer : objective compact := recover certificate
 
@@ -43,7 +53,14 @@ theorem oneWay : Refines compact expanded :=
   (same_iff.mp certificate.same).1
 
 theorem otherCertificate : Certified compact compact objective :=
-  ⟨⟨1, Nat.zero_lt_succ 0⟩, ⟨fun _ => Iff.rfl, fun _ _ => Iff.rfl⟩, independent⟩
+  ⟨⟨1, Nat.zero_lt_succ 0⟩, silentFails, ⟨fun _ => Iff.rfl, fun _ _ => Iff.rfl⟩, independent⟩
+
+/-- A question about the model in name only. The helper drops it. -/
+def dropsModel (_ : Model Nat Nat) : Prop := ∀ n : Nat, n < n + 1
+def inNameOnly (m : Model Nat Nat) : Prop := dropsModel m
+
+theorem cannotCertifyInNameOnly : ¬ Certified compact expanded inNameOnly :=
+  fun h => h.refutable.elim fun _ fails => fails Nat.lt_succ_self
 
 theorem wrongSource : objective compact := recover otherCertificate
 

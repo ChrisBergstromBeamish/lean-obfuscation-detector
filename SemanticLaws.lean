@@ -45,6 +45,14 @@ theorem deterministic_iff (d e : I → Prop) (f g : I → O) :
       have hd := (domains i).mpr hi
       exact ⟨hd, eq.trans (values i hd).symm⟩
 
+/-- No certificate exists for a question with the same answer for every
+    model, however its definition is written. -/
+theorem constant_rejected {p : Model I O → Prop} (constant : ∀ x y, p x → p y) :
+    ¬ Certified a b p := by
+  intro h
+  obtain ⟨m, fails⟩ := h.refutable
+  exact fails (constant b m h.result)
+
 theorem empty_rejected (empty : ∀ i, ¬ a.domain i) (p : Model I O → Prop) :
     ¬ Certified a b p := by
   intro h

@@ -1,5 +1,6 @@
 import Lean
 import SemanticReview
+import Fingerprint
 
 /-!
 Read the private view of a built Lean environment. Scope prefixes refer to module
@@ -11,8 +12,10 @@ open Lean Meta
 
 namespace AuditExport
 
+open Fingerprint (nameText)
+
 private def sortedNames (ns : Array Name) : Array String :=
-  (ns.map (·.toString)).qsort (· < ·)
+  (ns.map nameText).qsort (· < ·)
 
 private def deps (e : Expr) : Array String :=
   sortedNames e.getUsedConstants
@@ -137,7 +140,8 @@ private def probeResult (ci : ConstantInfo) : MetaM Json := do
   if value.isConstOf ``Bool.false then return toJson false
   return Json.null
 
-private def describe (mod : Name) (ci : ConstantInfo) (auditTrust probe : Bool) : MetaM Json := do
+private def describe (mod : Name) (ci : ConstantInfo) (auditTrust probe : Bool)
+    (digests? : Option (IO.Ref Fingerprint.Cache)) : MetaM Json := do
   let env ← getEnv
   let n := ci.name
   let inst := isInstanceCore env n
@@ -152,7 +156,7 @@ private def describe (mod : Name) (ci : ConstantInfo) (auditTrust probe : Bool) 
     | _ => -1
   let (binders, conclusion, conclusionDeps) ← describeType ci.type count body?
   let ctors : List String := match ci with
-    | .inductInfo info => info.ctors.map toString
+    | .inductInfo info => info.ctors.map nameText
     | _ => []
   let fields := if kind == "structure" then
     (getStructureFields env n).filterMap (getProjFnForField? env n) else #[]
@@ -171,10 +175,20 @@ private def describe (mod : Name) (ci : ConstantInfo) (auditTrust probe : Bool) 
     | _, _ => pure ""
   let observation ← if probe then probeResult ci else pure Json.null
   let preview := if display.length > 2048 then (display.take 2048).copy ++ "…" else display
-  return Json.mkObj [
-    ("name", toJson n.toString),
-    ("module", toJson mod.toString),
+  -- Contracts compare these. A theorem's proof is never locked, also when it
+  -- is an instance. The 32-bit hashes below group rows and read old contracts.
+  let digests ← match digests? with
+    | none => pure []
+    | some cache =>
+      let v ← match ci, value? with
+        | .thmInfo _, _ | _, none => pure ""
+        | _, some v => Fingerprint.expr cache v ci.levelParams
+      pure [("typeDigest", toJson (← Fingerprint.expr cache ci.type ci.levelParams)), ("valueDigest", toJson v)]
+  return Json.mkObj <| digests ++ [
+    ("name", toJson (nameText n)),
+    ("module", toJson (nameText mod)),
     ("kind", toJson kind),
+    ("isProof", toJson (ci matches .thmInfo _)),
     ("line", toJson line),
     ("probeResult", observation),
     ("predicateShape", toJson (← predicateShape ci)),
@@ -194,7 +208,7 @@ private def describe (mod : Name) (ci : ConstantInfo) (auditTrust probe : Bool) 
     ("expectedBinders", Json.arr expectedBinders),
     ("conclusion", toJson conclusion),
     ("conclusionDeps", toJson conclusionDeps),
-    ("fields", toJson (fields.map (·.toString))),
+    ("fields", toJson (fields.map nameText)),
     ("ctors", toJson ctors),
     ("value", toJson preview),
     ("expectedType", toJson (if expected then display else ""))]
@@ -220,7 +234,8 @@ private def compareGoal (env : Environment) (candidate expected : String) : IO B
     An empty scope list defaults to the target's module prefix. -/
 def exportGraph (target : String) (scopes : List String)
     (compare? : Option (String × String) := none) (checkName : String := "")
-    (probes : List String := []) (semantic : Option SemanticReview.Request := none) : IO Json := do
+    (probes : List String := []) (semantic : Option SemanticReview.Request := none)
+    (digests : Bool := false) : IO Json := do
   let root ← parseModule target
   let scopes ← if scopes.isEmpty then pure [root] else scopes.mapM parseModule
   let sysroot ← findSysroot
@@ -243,25 +258,27 @@ def exportGraph (target : String) (scopes : List String)
       | none => pure Json.null
       | some r => do
         let matched ← compareGoal env r.certificate r.obligation
-        let binding ← SemanticReview.inspect env r
+        let (binding, _, _) ← (SemanticReview.inspect r).toIO ctx { env }
         let some ci := env.find? (← parseModule r.certificate) |
           throw <| IO.userError "unknown certificate"
         let (checks, _, _) ← (inspectGoal ci.type).toIO ctx { env }
         pure (Json.mkObj [("typeMatches", toJson matched), ("goalChecks", Json.arr checks),
                           ("binding", binding)])
+    let digests? ← if digests then some <$> IO.mkRef {} else pure none
     let mut owners : Std.HashMap String String := {}
     if let some (_, expected) := compare? then
       if let some idx := env.getModuleIdxFor? (← parseModule expected) then
-        owners := owners.insert expected env.header.moduleNames[idx.toNat]!.toString
+        owners := owners.insert expected (nameText env.header.moduleNames[idx.toNat]!)
     let mut rows := #[]
     for mod in env.header.moduleNames, data in env.header.moduleData, idx in [:env.header.moduleNames.size] do
       unless scopes.any (·.isPrefixOf mod) do continue
       for ci in data.constants.qsort (fun a b => Name.lt a.name b.name) do
         -- A shared auxiliary declaration can be present in several modules.
         if (env.getModuleIdxFor? ci.name).map (·.toNat) != some idx then continue
-        let (row, _, _) ← (describe mod ci (checkName.isEmpty || ci.name.toString == checkName ||
-          semantic.any (fun r => ci.name.toString == r.certificate))
-          (probes.contains ci.name.toString)).toIO ctx { env }
+        let text := nameText ci.name
+        let (row, _, _) ← (describe mod ci (checkName.isEmpty || text == checkName ||
+          semantic.any (fun r => text == r.certificate))
+          (probes.contains text) digests?).toIO ctx { env }
         rows := rows.push row
         -- Map the real, compiled module name before converting names to text.
         if !checkName.isEmpty then
@@ -273,7 +290,7 @@ def exportGraph (target : String) (scopes : List String)
             let some owner := env.getModuleIdxFor? name | continue
             let origin := env.header.moduleNames[owner.toNat]!
             unless scopes.any (·.isPrefixOf origin) do
-              owners := owners.insert name.toString origin.toString
+              owners := owners.insert (nameText name) (nameText origin)
     -- Only automatically trust Init modules resolved under this toolchain.
     -- An initializer has already run at import time. This is a scope check,
     -- never a sandbox for untrusted binaries.
@@ -293,7 +310,7 @@ def exportGraph (target : String) (scopes : List String)
       ("goalChecks", Json.arr goalChecks),
       ("externalModules", Json.mkObj (owners.toList.map fun (n,m) => (n, toJson m))),
       ("typeMatches", toJson same?),
-      ("module", toJson root.toString),
+      ("module", toJson (nameText root)),
       ("declarations", Json.arr rows)]
     if semantic.isSome then
       return Json.mergeObj graph (Json.mkObj [("semanticData", semanticData)])

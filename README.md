@@ -27,13 +27,19 @@ counterexamples to weaker tests. Two claims can both be true while one loses
 an input. Two tables can have identical output ranges while their rows
 differ. Even identical graphs can conceal an extra input with no output.
 
+The certificate must also show a model for which the question fails. A
+question that ignores its model cannot have one. An expansion that Lean
+finds equal to the original by definition is refused. Every report ends
+with what it leaves to the reviewer.
+
 ```sh
 lake build lean-audit AuditCases SemanticCases SemanticLaws
-lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit
+lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit --probe SemanticClaims.admitsOne --probe SemanticClaims.admitsZero
 lake exe lean-audit freeze SemanticClaims SemanticClaims.obligation bridge.json --as SemanticCases.certificate --scope SemanticAudit
 lake exe lean-audit semantic SemanticCases SemanticCases.answer question.json bridge.json --scope SemanticClaims --scope SemanticAudit
 lake env lean CheckSemantic.lean
 lake env python test_semantic.py -v
+lake env python test_fingerprint.py -v
 ```
 
 Use fresh contract paths. For an actual review, keep both source definitions
@@ -123,7 +129,7 @@ definitions reducible by the kernel. The report gives the reviewed and
 observed values under `probes`. A result change, a changed test expression
 or a missing or irreducible test blocks a contract check. A changed
 implicit argument can also change the expression. Both findings can occur
-together. Contracts without probes retain schema 1. Probes use schema 2.
+together. Freeze prints each value, so compare it with the original question.
 
 Use the same pinned Lean toolchain throughout. A stable result at selected
 inputs cannot prove domain equivalence. Keep the claim, contract, build
