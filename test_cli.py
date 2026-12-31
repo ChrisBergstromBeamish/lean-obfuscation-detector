@@ -104,7 +104,7 @@ class DetectorTests(unittest.TestCase):
         self.assertNotIn("CONTRADICTORY_GUARDS", signals(check("legit")))
 
     def test_contract_versions_and_probes(self):
-        self.assertEqual(invoke("--version").strip(), "lean-audit 0.2.0")
+        self.assertEqual(invoke("--version").strip(), "lean-audit 0.3.0")
         with TemporaryDirectory() as td:
             p = Path(td) / "old.json"
             args = ["freeze", "AuditCases", "AuditCases.requested", p, "--as", "AuditCases.derived"]

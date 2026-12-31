@@ -12,6 +12,42 @@ the pinned revision and controls in that guide. Return the completed
 [report template](RIEMANN_REPORT.md) with the raw evidence, including any
 checks that could not finish.
 
+## Does an expanded formalization preserve the original problem?
+
+The new **semantic** command checks two independently frozen Lean requests.
+The first asks for the original answer. The second requires the expanded
+answer and a proof that every admitted input and every observable
+input–output pair is preserved in both directions. The final theorem must
+use that exact certificate. Ordinary `check` keeps its original meaning.
+
+In [the example](SemanticClaims.lean), the public input starts at one and
+an internal index starts at zero. [Lean proves](SemanticCases.lean) that
+hiding the index preserves the public relation. It also establishes three
+counterexamples to weaker tests. Two claims can both be true while one loses
+an input. Two tables can have identical output ranges while their rows
+differ. Even identical graphs can conceal an extra input with no output.
+
+```sh
+lake build lean-audit AuditCases SemanticCases SemanticLaws
+lake exe lean-audit freeze SemanticClaims SemanticClaims.question question.json --as SemanticCases.answer --scope SemanticAudit
+lake exe lean-audit freeze SemanticClaims SemanticClaims.obligation bridge.json --as SemanticCases.certificate --scope SemanticAudit
+lake exe lean-audit semantic SemanticCases SemanticCases.answer question.json bridge.json --scope SemanticClaims --scope SemanticAudit
+lake env lean CheckSemantic.lean
+lake env python test_semantic.py -v
+```
+
+Use fresh contract paths. For an actual review, keep both source definitions
+and both contracts under independent control. Only load trusted projects or
+use an isolated disposable environment. A clean result depends on how the
+reviewer defined the model, projection and observable outcomes. The command
+requires a supplied proof and a narrow return form. Other valid proofs may
+need an explicit adapter.
+
+See [the technical guide](readme.txt) for the mathematics, proof obligations,
+failure codes, scope and limits. [SemanticAudit.lean](SemanticAudit.lean)
+defines the certificate. [SemanticLaws.lean](SemanticLaws.lean) proves the
+symmetric-difference and partial-function criteria.
+
 ## Strict review of a submitted proof
 
 Use separate controls for the claim and the evidence offered for it.

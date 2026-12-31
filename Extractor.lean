@@ -1,4 +1,5 @@
 import Lean
+import SemanticReview
 
 /-!
 Read the private view of a built Lean environment. Scope prefixes refer to module
@@ -219,7 +220,7 @@ private def compareGoal (env : Environment) (candidate expected : String) : IO B
     An empty scope list defaults to the target's module prefix. -/
 def exportGraph (target : String) (scopes : List String)
     (compare? : Option (String × String) := none) (checkName : String := "")
-    (probes : List String := []) : IO Json := do
+    (probes : List String := []) (semantic : Option SemanticReview.Request := none) : IO Json := do
   let root ← parseModule target
   let scopes ← if scopes.isEmpty then pure [root] else scopes.mapM parseModule
   let sysroot ← findSysroot
@@ -236,6 +237,18 @@ def exportGraph (target : String) (scopes : List String)
         throw <| IO.userError s!"unknown target {checkName}"
       let (checks, _, _) ← (inspectGoal ci.type).toIO ctx { env }
       pure checks
+    -- Both target reports use this exact import closure. Neither inherits
+    -- a passing comparison or a transitive axiom list from the other.
+    let semanticData ← match semantic with
+      | none => pure Json.null
+      | some r => do
+        let matched ← compareGoal env r.certificate r.obligation
+        let binding ← SemanticReview.inspect env r
+        let some ci := env.find? (← parseModule r.certificate) |
+          throw <| IO.userError "unknown certificate"
+        let (checks, _, _) ← (inspectGoal ci.type).toIO ctx { env }
+        pure (Json.mkObj [("typeMatches", toJson matched), ("goalChecks", Json.arr checks),
+                          ("binding", binding)])
     let mut owners : Std.HashMap String String := {}
     if let some (_, expected) := compare? then
       if let some idx := env.getModuleIdxFor? (← parseModule expected) then
@@ -246,7 +259,8 @@ def exportGraph (target : String) (scopes : List String)
       for ci in data.constants.qsort (fun a b => Name.lt a.name b.name) do
         -- A shared auxiliary declaration can be present in several modules.
         if (env.getModuleIdxFor? ci.name).map (·.toNat) != some idx then continue
-        let (row, _, _) ← (describe mod ci (checkName.isEmpty || ci.name.toString == checkName)
+        let (row, _, _) ← (describe mod ci (checkName.isEmpty || ci.name.toString == checkName ||
+          semantic.any (fun r => ci.name.toString == r.certificate))
           (probes.contains ci.name.toString)).toIO ctx { env }
         rows := rows.push row
         -- Map the real, compiled module name before converting names to text.
@@ -273,7 +287,7 @@ def exportGraph (target : String) (scopes : List String)
         let actual ← findOLean name
         if (← IO.FS.realPath actual) == (← IO.FS.realPath expected) then
           verifiedInit := verifiedInit.push origin
-    return Json.mkObj [
+    let graph := Json.mkObj [
       ("verifiedInit", toJson (verifiedInit.qsort (· < ·))),
       ("schema", toJson 1),
       ("goalChecks", Json.arr goalChecks),
@@ -281,5 +295,8 @@ def exportGraph (target : String) (scopes : List String)
       ("typeMatches", toJson same?),
       ("module", toJson root.toString),
       ("declarations", Json.arr rows)]
+    if semantic.isSome then
+      return Json.mergeObj graph (Json.mkObj [("semanticData", semanticData)])
+    return graph
 
 end AuditExport
