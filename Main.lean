@@ -7,9 +7,11 @@ open Lean Contract
 
 namespace Driver
 
-def usage := "lean-audit 0.2.0
+def usage := "lean-audit 0.3.0
   lean-audit check MODULE THEOREM [--expect CLAIM] [--contract FILE] [--scope PREFIX]
                    [--allow-external PREFIX] [--quality FILE] [--focus NAME] [--strict] [--limit N] [--json]
+  lean-audit semantic MODULE FINAL QUESTION_FILE CERTIFICATE_FILE [--scope PREFIX]
+                   [--allow-external PREFIX] [--json] [--limit N]
   lean-audit freeze MODULE SOURCE NEW_FILE [--as THEOREM] [--scope PREFIX]
                     [--question TEXT] [--probe CLOSED_BOOL]
   lean-audit export MODULE [--scope PREFIX]
@@ -17,6 +19,7 @@ Run inside lake env after building the module. Supply fully qualified names.
 SOURCE is a reviewed theorem or a closed definition of type Prop.
 Repeat --scope to inspect imports. Strict requires a claim. External modules
 outside Init require explicit --allow-external PREFIX in strict mode.
+Semantic always runs strict checks on both independently frozen contracts.
 Export prints JSON.
 Exit codes  0 within policy  |  1 findings block  |  2 usage or runtime error"
 
@@ -85,9 +88,10 @@ def readSpec (file : String) : IO Spec := do
   let j ← checked (Json.parse (← IO.FS.readFile file))
   checked (Contract.parse j)
 
-def loadGraph (mod : String) (cfg : Options) (candidate : String := "") : IO Json := do
+def loadGraph (mod : String) (cfg : Options) (candidate : String := "")
+    (semantic : Option SemanticReview.Request := none) : IO Json := do
   let graph ← AuditExport.exportGraph mod (mod :: cfg.scopes)
-    (cfg.expected.map fun n => (candidate, n)) candidate cfg.probes
+    (cfg.expected.map fun n => (candidate, n)) candidate cfg.probes semantic
   let ds := rows graph "declarations"
   for scope in cfg.scopes do
     unless ds.any (fun d => str d "module" == scope || (str d "module").startsWith (scope ++ ".")) do
@@ -161,15 +165,9 @@ def human (report : Json) (limit : Nat) : IO Unit := do
     IO.println s!"  {short (str f "evidence")}"
   if fs.size > limit then IO.println s!"{fs.size - limit} more. Use --json for all findings."
 
-def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
-  let spec? ← cfg.contract.mapM readSpec
-  let plan? ← cfg.quality.mapM fun file => do
-    let j ← checked (Json.parse (← IO.FS.readFile file))
-    checked (Quality.parse j target)
+def buildReport (mod target : String) (cfg : Options) (spec? : Option Spec)
+    (plan? : Option Quality.Plan) (graph : Json) : IO Json := do
   let probes := (spec?.map (·.probes)).getD #[]
-  let cfg := {cfg with scopes := (plan?.map (·.inspect.toList)).getD [] ++ cfg.scopes,
-                       probes := (probes.map (·.name)).toList}
-  let graph ← loadGraph mod cfg target
   let idx := index graph
   let some root := idx[target]? | throw <| IO.userError s!"unknown target {target} in scope"
   if str root "kind" != "theorem" then
@@ -246,13 +244,77 @@ def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
     ("strict", toJson cfg.strict), ("status", toJson status), ("summary", summary),
     ("findings", Json.arr enriched)]
   let report := if plan?.isSome then Json.mergeObj report (Json.mkObj [("quality",quality)]) else report
+  return report
+
+def checkTarget (mod target : String) (cfg : Options) : IO UInt32 := do
+  let spec? ← cfg.contract.mapM readSpec
+  let plan? ← cfg.quality.mapM fun file => do
+    let j ← checked (Json.parse (← IO.FS.readFile file))
+    checked (Quality.parse j target)
+  let probes := (spec?.map (·.probes)).getD #[]
+  let cfg := {cfg with scopes := (plan?.map (·.inspect.toList)).getD [] ++ cfg.scopes,
+                       probes := (probes.map (·.name)).toList}
+  let graph ← loadGraph mod cfg target
+  let report ← buildReport mod target cfg spec? plan? graph
   if cfg.json then IO.println report.compress else human report cfg.limit
-  return if blocked then 1 else 0
+  return if str report "status" == "BLOCK" then 1 else 0
+
+/-- Check the original independently reviewed definition as well as the
+    theorem. Contract.check on its own compares only the target. -/
+private def sourceMatch (idx : Index) (spec : Spec) : IO Bool := do
+  let some d := idx[spec.source]? | return false
+  if str d "kind" != "def" || (str d "expectedType").isEmpty then return false
+  let live ← checked (Contract.freeze idx spec.source spec.target "")
+  return live.statement == spec.statement && live.statementHash == spec.statementHash &&
+    live.definitions == spec.definitions && live.boundary == spec.boundary
+
+private def strictOptions (cfg : Options) (s : Spec) : Options :=
+  { cfg with strict := true, expected := some s.source,
+             probes := (s.probes.map (·.name)).toList }
+
+def semanticTarget (mod target questionFile bridgeFile : String) (args : List String) : IO UInt32 := do
+  let cfg ← checked (options "check" args)
+  if cfg.expected.isSome || cfg.contract.isSome || cfg.quality.isSome || !cfg.focus.isEmpty then
+    throw <| IO.userError "semantic accepts two contract paths, --scope, --allow-external, --strict, --limit and --json"
+  let q ← readSpec questionFile
+  let b ← readSpec bridgeFile
+  if target != q.target || (sorted #[q.target, q.source, b.target, b.source]).size != 4 then
+    throw <| IO.userError "provide the compact target and four distinct declaration names"
+  let req : SemanticReview.Request := ⟨target, q.source, b.target, b.source⟩
+  let qc := strictOptions cfg q
+  let bc := strictOptions cfg b
+  let graph ← loadGraph mod { qc with probes := (qc.probes ++ bc.probes).eraseDups } target (some req)
+  let idx := index graph
+  let metaData := graph.getObjValD "semanticData"
+  let binding := metaData.getObjValD "binding"
+  let bridgeGraph := Json.mergeObj graph metaData
+  let main ← buildReport mod target qc (some q) none graph
+  let cert ← buildReport mod b.target bc (some b) none bridgeGraph
+  let qCurrent ← sourceMatch idx q
+  let bCurrent ← sourceMatch idx b
+  let missing := (strings binding "requiredScope").filter (!idx.contains ·)
+  let ok := str main "status" == "NO_FLAGS" && str cert "status" == "NO_FLAGS" &&
+    str binding "code" == "BOUND" && qCurrent && bCurrent && missing.isEmpty
+  let status := if ok then "NO_FLAGS" else "BLOCK"
+  let report := Json.mkObj [
+    ("schema", toJson 1), ("mode", toJson "semantic"), ("status", toJson status),
+    ("strict", toJson true), ("binding", binding), ("missingScope", toJson missing),
+    ("questionSourceMatched", toJson qCurrent), ("bridgeSourceMatched", toJson bCurrent),
+    ("answer", main), ("certificate", cert)]
+  if cfg.json then IO.println report.compress else
+    IO.println s!"{status}  semantic | {str binding "code"}  {str binding "message"}"
+    IO.println s!"Frozen sources: question {qCurrent}, bridge {bCurrent}"
+    if !missing.isEmpty then IO.println s!"Missing --scope coverage: {missing}"
+    human main cfg.limit
+    human cert cfg.limit
+  return if ok then 0 else 1
 
 def dispatch (args : List String) : IO UInt32 := do
   match args with
-  | ["--version"] => IO.println "lean-audit 0.2.0"; return 0
+  | ["--version"] => IO.println "lean-audit 0.3.0"; return 0
   | ["--help"] | ["-h"] => IO.println usage; return 0
+  | "semantic" :: mod :: target :: q :: b :: rest =>
+    semanticTarget mod target q b rest
   | "check" :: mod :: target :: rest =>
     checkTarget mod target (← checked <| options "check" rest)
   | "freeze" :: mod :: source :: file :: rest =>
